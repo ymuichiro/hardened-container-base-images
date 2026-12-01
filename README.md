@@ -2,54 +2,60 @@
   <img src="docs/assets/repository-icon.png" width="112" height="112" alt="">
 </p>
 
-<h1 align="center">Secure Runtime Base Images</h1>
-
-<p align="center">Hardened Python and Node.js containers for Azure App Service</p>
+<h1 align="center">Secure Runtime Base Images<br>for Azure App Service</h1>
 
 <p align="center">
   <a href="#requirements"><img src="docs/assets/platform.png" height="24" alt="Platform: Linux amd64"></a>
-  <a href="#images"><img src="docs/assets/runtimes.png" height="24" alt="Runtimes: Python and Node.js"></a>
-  <a href="#use-an-image-from-ghcr"><img src="docs/assets/registry.png" height="24" alt="Registry: GHCR"></a>
+  <a href="#included-images"><img src="docs/assets/runtimes.png" height="24" alt="Runtimes: Python and Node.js"></a>
+  <a href="#publish-to-ghcr"><img src="docs/assets/registry.png" height="24" alt="Registry: GHCR"></a>
   <a href="LICENSE"><img src="docs/assets/license.png" height="24" alt="Project license: MIT"></a>
 </p>
 
 <p align="center"><a href="docs/README.md.ja">日本語</a></p>
 
-## Protection
+Hardened base images for Azure App Service for Containers (Linux / `linux/amd64`).
+Use them as the `FROM` image for your Python or Node.js application.
 
-The launcher uses Linux kernel controls to limit what an application can expose through an arbitrary file-read vulnerability, such as path traversal.
+## Features and protection scope
 
-- **File reads and directory listings.** Landlock restricts both to the paths listed below.
-- **Environment variables and process memory.** The launcher and its shared library check that reads from `/proc/self/environ` and `/proc/self/mem` are denied. The library sets the running process's dumpable flag to zero.
-- **Least privilege.** The runtimes execute as UID and GID `10001` with no usable Linux capabilities. The launcher sets `no_new_privs` to prevent privilege gains.
-- **Startup checks.** The launcher exits with code `78` if it cannot set up Landlock or resolve the shared library. When the library runs in the Python or Node.js process, it verifies the dumpable flag and the procfs restrictions.
+If an application has an **arbitrary file-read vulnerability, such as directory traversal**, these images use OS-level controls to **limit exposure of sensitive information**.
 
-Application-level code execution, direct access through environment-variable APIs, and denial of service require separate controls. Standard Linux file permissions govern writes and deletions.
+- **Block reads outside allowed paths (Landlock)**
+  The kernel permits file reads and directory listings only in the locations needed by the application and its runtime.
+- **Protect environment variables and process memory (Dumpable / procfs controls)**
+  The protections block reads of environment variables, including secrets, and process memory through `/proc/self/environ` and `/proc/self/mem`.
+- **Run with least privilege**
+  The application runs as an unprivileged user (`UID/GID 10001`) with empty effective, permitted, and inheritable capability sets. The launcher sets `no_new_privs` to prevent privilege gains during `exec`.
+- **Fail closed**
+  If the launcher or the loaded shared library detects a failure while configuring or verifying the protections, the process exits with code `78`. The shared-library precheck verifies that its dependencies resolve. Check the application startup logs to confirm the protections took effect.
+
+> **Out of scope**
+>
+> Arbitrary code execution (RCE), direct access to environment variables through application APIs under RCE, and denial-of-service attacks require separate controls. Standard OS file permissions govern writes and deletions.
 
 ## Requirements
 
-Use a Linux amd64 host that permits Landlock ABI 3 or later and an executable that uses the image's glibc. Keep the inherited `ENTRYPOINT` and non-root user in derived images, and control the executable, environment, and mounts through deployment configuration.
+The host must run `linux/amd64`, support Landlock ABI 3 or later, and permit the system calls the launcher uses. Run executables dynamically linked against the glibc supplied in the image.
 
-The launcher checks shared-library resolution before execution. To confirm the shared library applied the protection in the runtime process, look for `[hardening] OK: Dumpable=0, procfs denied` in the startup log.
+## Included images
 
-## Images
+The images include Debian 13 Slim (glibc), a minimal runtime, and a launcher and shared library that apply the protections. Add your application and its dependencies in the derived image.
 
-The images include Debian 13 Slim, a non-root user, and the [launcher and shared library](security/hardening.c). Add your application and its dependencies in the derived image.
-
-| Bake target | Contents |
-| --- | --- |
-| `base` | Shared Debian base and protection layer |
-| `python` | Shared base and the Debian Python runtime |
-| `node` | Shared base and the Node.js runtime |
+- **Shared base (`base`)**
+  Debian 13 Slim, a non-root user, and the launcher and shared library that configure Landlock and Dumpable ([`security/hardening.c`](security/hardening.c))
+- **Python runtime (`python`)**
+  Shared base + Python runtime
+- **Node.js runtime (`node`)**
+  Shared base + Node.js runtime
 
 ### Allowed read paths
 
-Keep secret files outside these paths. The application can read files underneath allowed directories.
+The paths below are readable by the application, subject to the usual file permissions. Reads from `/proc`, `/sys`, `/home`, and unlisted paths under `/etc` are denied.
 
 | Path | Purpose |
 | --- | --- |
 | `/app` | Application code and dependencies |
-| `/opt/venv` | Optional Python virtual environment |
+| `/opt/venv` | Python virtual environment, if present |
 | `/tmp` | Temporary files |
 | `/usr/bin`, `/usr/local/bin` | Runtimes and standard commands |
 | `/usr/lib`, `/usr/local/lib` | Shared and standard libraries |
@@ -60,41 +66,106 @@ Keep secret files outside these paths. The application can read files underneath
 
 ## Quick start
 
-### Use an image from GHCR
+### 1. Prepare the base image
 
-Once the GHCR packages are public, use one of these Dockerfiles to build a derived image. For deployments, pin the image you tested by replacing `:latest` with its `@sha256:…` digest.
-
-**Python**
-
-```dockerfile
-FROM ghcr.io/ymuichiro/secure-runtime-base-images-for-azure-app-service-python:latest
-COPY --chown=0:10001 --chmod=0440 app.py /app/app.py
-CMD ["/usr/bin/python3", "/app/app.py"]
-```
-
-**Node.js**
-
-```dockerfile
-FROM ghcr.io/ymuichiro/secure-runtime-base-images-for-azure-app-service-node:latest
-COPY --chown=0:10001 --chmod=0440 app.js /app/app.js
-CMD ["/app/app.js"]
-```
-
-### Build locally
-
-Docker Buildx Bake builds both `linux/amd64` images from the shared base. Run the startup checks on a Linux host with the target architecture.
+Once the GitHub Container Registry (GHCR) packages are public, you can use the `FROM` lines in the next step as written. To publish to your own Azure Container Registry (ACR), sign in to ACR, replace `<acr-login-server>` with its actual login server, and run these commands from the repository root.
 
 ```bash
-docker buildx bake --load
+registry='<acr-login-server>'
+
+# Build the Python runtime and push it to ACR
+docker buildx bake --set "python.tags=${registry}/secure-runtime-python:latest" --push python
+
+# Build the Node.js runtime and push it to ACR
+docker buildx bake --set "node.tags=${registry}/secure-runtime-node:latest" --push node
+```
+
+The Bake targets set `linux/amd64` for you. On an ARM machine such as an Apple Silicon Mac, use a builder that supports `linux/amd64`. Bake resolves the `base` target internally, so only the runtime images need to be pushed.
+
+For a local build, run `docker buildx bake --load`. On a Linux amd64 host that meets the requirements above, use the following commands to check the startup logs.
+
+```bash
 docker run --rm hardening:python /usr/bin/python3 --version
 docker run --rm hardening:node --version
 ```
 
+### 2. Build a derived application image
+
+Use your registered base image to build the application image. Specify `--platform linux/amd64` when building the derived image. If you use ACR, replace `FROM` with the image you pushed in step 1. For production, pin the base image you tested by its digest (`@sha256:...`).
+
+#### Python
+
+```dockerfile
+FROM ghcr.io/ymuichiro/secure-runtime-base-images-for-azure-app-service-python:latest
+
+COPY --chown=0:10001 --chmod=0440 main.py /app/main.py
+CMD ["/usr/bin/python3", "/app/main.py"]
+```
+
+If you install a virtual environment in `/opt/venv`, set the executable in `CMD` to `/opt/venv/bin/python3`. Keep application code and dependencies owned by root, with read access for the runtime user and no write access.
+
+#### Node.js
+
+```dockerfile
+FROM ghcr.io/ymuichiro/secure-runtime-base-images-for-azure-app-service-node:latest
+
+COPY --chown=0:10001 --chmod=0440 main.cjs /app/main.cjs
+CMD ["/app/main.cjs"]
+```
+
+The inherited `ENTRYPOINT` starts `node --disable-sigusr1` through the launcher. Set `CMD` to the script path followed by any arguments the script needs.
+
+### 3. Configure Azure App Service
+
+Push the application image to your registry and select it in Azure App Service (Classic Linux custom containers). For a private registry, configure App Service with permission to pull the image.
+
+- **Leave Startup Command blank**
+  App Service uses the image's `ENTRYPOINT` and `CMD`.
+- **Configure the port and health check**
+  If the application listens on a port other than 80, set `WEBSITES_PORT` to that port in Azure. If you enable Health Check, point it at the HTTP path provided by the application. [Configure a custom container in Azure App Service](https://learn.microsoft.com/en-us/azure/app-service/configure-custom-container#configure-port-number)
+
+## Important operating rules
+
+- **Keep the inherited `ENTRYPOINT`**
+  Keep the launcher that initializes the protections. Leave `ENTRYPOINT` in the base image and set `CMD` in the derived image.
+- **Keep the runtime user**
+  If you switch to `USER 0:0` to install packages at build time, restore `USER 10001:10001` before the end of the Dockerfile.
+- **Start a dynamically linked glibc executable**
+  Use a compatible executable such as a runtime supplied in the image. Avoid shell-script wrappers, statically linked binaries, and musl-based binaries as startup targets.
+- **Keep secret files out of allowed paths**
+  The application can read paths such as `/app` and `/tmp`. Keep secret files and secret mounts out of them. Supply application secrets through Azure App Service application settings as environment variables.
+- **Keep temporary file renames in the same directory**
+  Landlock restricts `rename` and hard-link creation between directories. These operations can fail with errors such as `EXDEV`. [Linux kernel documentation for Landlock](https://docs.kernel.org/userspace-api/landlock.html)
+
+## Verify the protections after deployment
+
+When first deploying to an environment, check the application startup logs for both lines below. The first line shows the host's Landlock ABI number in place of `...`.
+
+```text
+[hardening] OK: Landlock ABI=..., read allowlist enforced
+[hardening] OK: Dumpable=0, procfs denied
+```
+
+## Security precautions
+
+- **Keep credentials and tokens out of startup arguments**
+  Values passed to `docker run`, Dockerfile `CMD`, or Azure Startup Command can appear in container configuration or process information. Supply secrets through application settings as environment variables.
+- **Keep build secrets out of the image**
+  Credentials, API keys, and private keys supplied through `ARG`, `ENV`, or `COPY` can remain in image metadata or layers. Use BuildKit secret mounts for secrets needed during the build and keep them out of the final image. [BuildKit secret mounts](https://docs.docker.com/build/building/secrets/)
+- **Keep secrets out of logs and errors**
+  Do not include environment variables or tokens in application logs, exceptions, debug output, or HTTP responses.
+- **Remove diagnostic tools and temporary files from production images**
+  Remove tools added during troubleshooting, and keep temporary configuration files and credentials out of allowed paths such as `/app` and `/tmp`.
+
 ## Publish to GHCR
 
-1. Build and scan the candidates with `docker buildx bake --no-cache --load` and Docker Scout. For example, run `docker scout cves --only-severity critical,high local://hardening:python`.
-2. Review the scan results, then run **Build and publish runtime images** from `main` in GitHub Actions. It publishes both runtime images with `sha-<commit SHA>` and `latest` tags after the Dockerfile build checks and startup checks pass. The shared base is an internal build target.
+1. Build the release candidates with `docker buildx bake --no-cache --load` and scan each image with Docker Scout. For example, run `docker scout cves --only-severity critical,high local://hardening:python` to check the Python image.
+2. Review the results and manually run **Build and publish runtime images** from `main` in GitHub Actions. The workflow publishes the Python and Node.js images with `sha-<commit SHA>` and `latest` tags after the build checks and startup checks pass.
 3. After the first push, set both packages to Public in GitHub Packages. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
-4. Verify that both images can be pulled with `docker pull --platform linux/amd64` from a Docker environment without GHCR credentials.
+4. From a Docker environment without GHCR credentials, verify that both images can be fetched with `docker pull --platform linux/amd64`.
 
-[Dependabot](.github/dependabot.yaml) checks the Dockerfile base images and GitHub Actions dependencies weekly. Each publication build fetches fresh Debian packages. Review the Dockerfile frontend and BuildKit builder digests separately when updating the build tools. Node.js updates require a new upstream image digest.
+[Dependabot](.github/dependabot.yaml) checks Dockerfile base images and GitHub Actions dependencies weekly. The publication build fetches fresh Debian packages. Review the Dockerfile frontend and BuildKit builder digests when updating the build tools. Node.js updates require a new upstream image digest.
+
+## License
+
+[MIT License](LICENSE)
