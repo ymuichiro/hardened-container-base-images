@@ -1,0 +1,9 @@
+# 共通ベースのビルドに必要な入力だけ送る。派生アプリの入力は別リポジトリで管理する。
+**
+!Dockerfile.base
+!Dockerfile.python
+!Dockerfile.node
+!docker-bake.hcl
+!LICENSE
+!security/
+!security/hardening.c

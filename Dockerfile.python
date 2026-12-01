@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# check=error=true
+
+# Bakeから共通ベースを継承。依存・uv・venv・業務コードは派生イメージの責務。
+FROM hardened.invalid/base AS python
+
+USER 0:0
+
+RUN apt-get update --error-on=any \
+    && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHONSAFEPATH=1 \
+    PYTHONNOUSERSITE=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# 共通 ENTRYPOINT を継承する。CMD の実行ファイルは絶対パスで指定する。
+USER 10001:10001

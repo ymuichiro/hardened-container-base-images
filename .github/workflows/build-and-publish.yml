@@ -1,0 +1,81 @@
+name: Build and publish runtime images
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: ghcr-publication
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the BuildKit builder
+        shell: bash
+        run: |
+          docker buildx create --use --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
+
+      - name: Build Linux amd64 runtime images
+        shell: bash
+        run: |
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+
+          docker buildx bake --no-cache --load \
+            --set "python.tags=${image}-python:sha-${GITHUB_SHA}" \
+            --set "node.tags=${image}-node:sha-${GITHUB_SHA}" \
+            --set "*.labels.org.opencontainers.image.source=${source_url}" \
+            --set "*.labels.org.opencontainers.image.revision=${GITHUB_SHA}"
+
+      - name: Check startup protection for both images
+        shell: bash
+        run: |
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          python_image="${image}-python:sha-${GITHUB_SHA}"
+          node_image="${image}-node:sha-${GITHUB_SHA}"
+          run_options=(--rm --network none --cap-drop ALL --security-opt no-new-privileges)
+
+          check_startup() {
+            local output
+            if ! output="$(docker run "${run_options[@]}" "$@" 2>&1)"; then
+              printf '%s\n' "$output" >&2
+              return 1
+            fi
+            printf '%s\n' "$output"
+            grep -Eq '^\[hardening\] OK: Landlock ABI=[0-9]+, read allowlist enforced$' <<< "$output"
+            grep -Fxq '[hardening] OK: Dumpable=0, procfs denied' <<< "$output"
+          }
+
+          check_startup "$python_image" /usr/bin/python3 --version
+          check_startup "$node_image" --version
+
+      - name: Publish verified images to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+
+          for runtime in python node; do
+            docker push "${image}-${runtime}:sha-${GITHUB_SHA}"
+          done
+
+          for runtime in python node; do
+            repository="${image}-${runtime}"
+            docker tag "${repository}:sha-${GITHUB_SHA}" "${repository}:latest"
+            docker push "${repository}:latest"
+          done
