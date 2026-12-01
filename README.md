@@ -156,9 +156,10 @@ Successful protection checks are silent. When first deploying to an environment,
 ## Publish to GHCR
 
 1. Build the release candidates with `docker buildx bake --no-cache --load` and scan each image with Docker Scout. For example, run `docker scout cves --only-severity critical,high local://hardening:python` to check the Python image.
-2. Review the results and push the changes to `main` to trigger **Build and publish runtime images** in GitHub Actions. The workflow publishes the Python and Node.js images with `sha-<commit SHA>` and `latest` tags after the build checks and startup checks pass. You can also run it manually from `main`.
-3. After the first push, set both packages to Public in GitHub Packages. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
-4. From a Docker environment without GHCR credentials, verify that both images can be fetched with `docker pull --platform linux/amd64`.
+2. On a compatible Linux amd64 host, run `bash scripts/verify-runtime-images.sh hardening:python hardening:node` against those local images and record the commit and results. On a Mac without a compatible Linux amd64 runtime, record the startup gate as pending.
+3. To publish the verified commit, push a release tag such as `v1.2.3`. **Build and publish runtime images** builds that commit, runs the same startup checks and publishes `sha-<commit SHA>` and `latest`. For manual publication, dispatch the workflow from `main`.
+4. After the first push, set both packages to Public in GitHub Packages. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+5. From a Docker environment without GHCR credentials, verify that both images can be fetched with `docker pull --platform linux/amd64`.
 
 [Dependabot](.github/dependabot.yaml) checks Dockerfile base images and GitHub Actions dependencies weekly. The publication build fetches fresh Debian packages. Review the Dockerfile frontend and BuildKit builder digests when updating the build tools. Node.js updates require a new upstream image digest.
 

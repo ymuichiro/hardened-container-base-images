@@ -145,9 +145,10 @@ CMD ["/app/main.cjs"]
 ## GHCR への公開手順
 
 1. `docker buildx bake --no-cache --load` で公開候補をビルドし、各イメージを Docker Scout で検査します。例として、Python は `docker scout cves --only-severity critical,high local://hardening:python` で検査できます。
-2. 検査結果を確認し、変更を `main` にプッシュすると、GitHub Actions の **Build and publish runtime images** が実行されます。ビルドチェックと起動確認を通過した Python と Node.js のイメージを、`sha-<コミット SHA>` と `latest` で登録します。`main` から手動実行することもできます。
-3. 初回登録後、GitHub Packages で両パッケージを Public に設定します。 [GitHub パッケージの可視性](https://docs.github.com/ja/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
-4. GHCR の認証情報がない Docker 環境から、両イメージを `docker pull --platform linux/amd64` で取得できることを確認します。
+2. 対応する Linux amd64 環境で `bash scripts/verify-runtime-images.sh hardening:python hardening:node` を実行し、候補のコミットと結果を記録します。対応する Linux amd64 環境がない Mac では、この起動確認を未実施として記録します。
+3. 公開時は検証したコミットに `v1.2.3` などのリリースタグを付けて push します。**Build and publish runtime images** が同じ起動確認を行い、通過したイメージを `sha-<コミット SHA>` と `latest` で登録します。手動で公開する場合は `main` から実行します。
+4. 初回登録後、GitHub Packages で両パッケージを Public に設定します。 [GitHub パッケージの可視性](https://docs.github.com/ja/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+5. GHCR の認証情報がない Docker 環境から、両イメージを `docker pull --platform linux/amd64` で取得できることを確認します。
 
 [Dependabot](../.github/dependabot.yaml) が Dockerfile のベースイメージと GitHub Actions の依存関係を毎週確認します。公開用ビルドでは Debian パッケージを取り直します。Dockerfile フロントエンドと BuildKit ビルダーのダイジェストは、ビルドツールを更新するときに個別に確認してください。Node.js の更新には上流イメージの新しいダイジェストが必要です。
 

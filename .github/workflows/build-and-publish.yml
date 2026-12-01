@@ -2,8 +2,8 @@ name: Build and publish runtime images
 
 on:
   push:
-    branches:
-      - main
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
 
 permissions: {}
@@ -12,7 +12,9 @@ concurrency: ghcr-publication
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' && github.event.created && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -47,45 +49,8 @@ jobs:
         shell: bash
         run: |
           image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
-          python_image="${image}-python:sha-${GITHUB_SHA}"
-          node_image="${image}-node:sha-${GITHUB_SHA}"
-          run_options=(--rm --network none --cap-drop ALL --security-opt no-new-privileges)
-
-          check_startup() {
-            local output
-            if ! output="$(docker run "$@" 2>&1)" || [[ "$output" != 'startup verified' ]]; then
-              printf '%s\n' "$output" >&2
-              return 1
-            fi
-          }
-
-          # procfs files are owned by root after the preload disables dumpability.
-          python_check='import os
-          assert os.stat("/proc/self/environ").st_uid == 0
-          print("startup verified")'
-          node_check='const assert = require("node:assert/strict");
-          const fs = require("node:fs");
-          assert.equal(fs.statSync("/proc/self/environ").uid, 0);
-          console.log("startup verified");'
-          check_startup "${run_options[@]}" "$python_image" /usr/bin/python3 -c "$python_check"
-          check_startup "${run_options[@]}" "$node_image" -e "$node_check"
-
-          # Recreate a nonzero inheritable set with empty effective and permitted sets.
-          check_startup "${run_options[@]}" \
-            --user 0:0 --entrypoint /usr/bin/setpriv \
-            --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --cap-add NET_BIND_SERVICE \
-            "$python_image" --reuid=10001 --regid=10001 --clear-groups --inh-caps=+net_bind_service \
-            /usr/local/bin/hardened-launch /usr/bin/python3 -c "$python_check"
-
-          # Capture stderr when the launcher rejects the runtime user.
-          failure_status=0
-          failure_output="$(docker run "${run_options[@]}" --user 0:0 \
-            "$python_image" /usr/bin/python3 --version 2>&1 >/dev/null)" || failure_status=$?
-          expected_failure='[hardening] FAIL: non-root UID/GID 10001 and zero usable capabilities required'
-          if [[ "$failure_status" != 78 || "$failure_output" != "$expected_failure" ]]; then
-            printf 'Unexpected startup failure (exit %s): %s\n' "$failure_status" "$failure_output" >&2
-            exit 1
-          fi
+          bash scripts/verify-runtime-images.sh \
+            "${image}-python:sha-${GITHUB_SHA}" "${image}-node:sha-${GITHUB_SHA}"
 
       - name: Publish verified images to GHCR
         shell: bash
