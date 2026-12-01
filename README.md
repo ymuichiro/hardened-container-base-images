@@ -1,56 +1,70 @@
-# Secure Runtime Base Images for Azure App Service
+<p align="center">
+  <img src="docs/assets/repository-icon.png" width="112" height="112" alt="">
+</p>
 
-Azure App Service for Containers（Linux / `linux/amd64`）向けの、セキュリティ強化済みベースイメージです。
-Python および Node.js のアプリケーションイメージで `FROM` して利用することを前提としています。
+<h1 align="center">Secure Runtime Base Images</h1>
 
-## 特徴と保護範囲
+<p align="center">Hardened Python and Node.js containers for Azure App Service</p>
 
-アプリケーションに**任意ファイル読み取り（ディレクトリトラバーサル等）の脆弱性が存在した場合でも、OSレベルで機密情報の漏えいを抑止**します。
+<p align="center">
+  <a href="#requirements"><img src="docs/assets/platform.png" height="24" alt="Platform: Linux amd64"></a>
+  <a href="#images"><img src="docs/assets/runtimes.png" height="24" alt="Runtimes: Python and Node.js"></a>
+  <a href="#use-an-image-from-ghcr"><img src="docs/assets/registry.png" height="24" alt="Registry: GHCR"></a>
+  <a href="LICENSE"><img src="docs/assets/license.png" height="24" alt="Project license: MIT"></a>
+</p>
 
-* **許可領域外の読み取り遮断（Landlock）**: アプリケーションや言語ランタイムの実行に必要なパス以外のファイル読み取り・ディレクトリ一覧の取得をカーネルレベルで拒否します。
-* **環境変数・メモリの保護（Dumpable / procfs制御）**: `/proc/self/environ` や `/proc/self/mem` 経由での環境変数（シークレット等）およびプロセスメモリの読み取りをブロックします。
-* **最小権限での実行**: 非特権ユーザー（`UID/GID 10001`、Capability 0）で動作し、特権昇格（`no_new_privs`）を抑止します。
-* **起動時の検証**: ランチャーが Landlock の設定や共有ライブラリの解決に失敗した場合、終了コード `78` で停止します。Python・Node.js の起動後に、共有ライブラリが Dumpable の設定と procfs の拒否を確認します。
+<p align="center"><a href="docs/README.md.ja">日本語</a></p>
 
-> **スコープ外の事項（本イメージが防がないもの）**
->
-> 任意コード実行（RCE）そのもの、RCE下での通常の環境変数APIによる値取得、DoS攻撃、およびファイル書き込み・削除の独自制限は対象外です（書き込み等は通常のOSファイルパーミッションに従います）。
+## Protection
 
-Landlock ABI 3 以上を利用できる Linux ホストと、同梱の glibc を使う実行ファイルが必要です。
-派生イメージでは `ENTRYPOINT` と非 root ユーザー設定を継承し、実行ファイル、環境変数、マウントを管理者が管理してください。
-共有ライブラリの事前検査は依存関係の解決を確認します。実際の適用は、アプリの起動ログ `[hardening] OK: Dumpable=0, procfs denied` で確認できます。
+The launcher uses Linux kernel controls to limit what an application can expose through an arbitrary file-read vulnerability, such as path traversal.
 
-## 含まれるもの
+- **File reads and directory listings.** Landlock restricts both to the paths listed below.
+- **Environment variables and process memory.** The launcher and its shared library check that reads from `/proc/self/environ` and `/proc/self/mem` are denied. The library sets the running process's dumpable flag to zero.
+- **Least privilege.** The runtimes execute as UID and GID `10001` with no usable Linux capabilities. The launcher sets `no_new_privs` to prevent privilege gains.
+- **Startup checks.** The launcher exits with code `78` if it cannot set up Landlock or resolve the shared library. When the library runs in the Python or Node.js process, it verifies the dumpable flag and the procfs restrictions.
 
-Debian 13 Slim (glibc) をベースに、最小限のランタイムと保護ランチャーのみで構成されています。パッケージマネージャの依存解決やアプリ本体は含まれません。
+Application-level code execution, direct access through environment-variable APIs, and denial of service require separate controls. Standard Linux file permissions govern writes and deletions.
 
-* **共通ベース (`base`)**: Debian 13 Slim、非rootユーザー設定、Landlock/Dumpableを適用するランチャーおよび共有ライブラリ（`security/hardening.c`）
-* **Python ランタイム (`python`)**: 共通ベース + Python ランタイム
-* **Node.js ランタイム (`node`)**: 共通ベース + Node.js ランタイム
+## Requirements
 
-### 読み取りが許可される領域
+Use a Linux amd64 host that permits Landlock ABI 3 or later and an executable that uses the image's glibc. Keep the inherited `ENTRYPOINT` and non-root user in derived images, and control the executable, environment, and mounts through deployment configuration.
 
-以下のパス以外は、原則として読み取りが拒否されます（`/etc` 全体、`/proc`、`/sys`、`/home` などは不可）。
-許可領域の配下はアプリから読み取れます。保護したい秘密ファイルは許可領域に配置したり、マウントしたりしないでください。
+The launcher checks shared-library resolution before execution. To confirm the shared library applied the protection in the runtime process, look for `[hardening] OK: Dumpable=0, procfs denied` in the startup log.
 
-| パス | 用途 |
-|---|---|
-| `/app` | アプリケーションコード、依存パッケージ |
-| `/opt/venv` | Python 仮想環境（存在する場合） |
-| `/tmp` | 一時ファイル |
-| `/usr/bin`, `/usr/local/bin` | 言語ランタイム、標準コマンド |
-| `/usr/lib`, `/usr/local/lib` | 共有ライブラリ、標準ライブラリ |
-| `/usr/share/zoneinfo`, `/usr/share/ca-certificates`, `/usr/share/locale` | タイムゾーン、CA証明書、ロケール |
-| `/etc/ssl/certs`, `/etc/ssl/openssl.cnf` | TLS/SSL 証明書および設定 |
-| `/etc/ld.so.cache`, `/etc/nsswitch.conf`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/gai.conf`, `/etc/host.conf`, `/etc/localtime` | 動的リンク、名前解決、時刻設定 |
-| `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | 基本デバイス |
+## Images
 
-## クイックスタート
+The images include Debian 13 Slim, a non-root user, and the [launcher and shared library](security/hardening.c). Add your application and its dependencies in the derived image.
 
-### GHCR のイメージを使う
+| Bake target | Contents |
+| --- | --- |
+| `base` | Shared Debian base and protection layer |
+| `python` | Shared base and the Debian Python runtime |
+| `node` | Shared base and the Node.js runtime |
 
-GHCR パッケージの公開後は、派生アプリの Dockerfile で以下のいずれかを指定できます。
-運用時は、動作確認済みイメージの `@sha256:...` を `FROM` に指定すると、再ビルド時にも同じイメージを取得できます。
+### Allowed read paths
+
+Keep secret files outside these paths. The application can read files underneath allowed directories.
+
+| Path | Purpose |
+| --- | --- |
+| `/app` | Application code and dependencies |
+| `/opt/venv` | Optional Python virtual environment |
+| `/tmp` | Temporary files |
+| `/usr/bin`, `/usr/local/bin` | Runtimes and standard commands |
+| `/usr/lib`, `/usr/local/lib` | Shared and standard libraries |
+| `/usr/share/zoneinfo`, `/usr/share/ca-certificates`, `/usr/share/locale` | Time zones, CA certificates, and locale data |
+| `/etc/ssl/certs`, `/etc/ssl/openssl.cnf` | TLS certificates and configuration |
+| `/etc/ld.so.cache`, `/etc/nsswitch.conf`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/gai.conf`, `/etc/host.conf`, `/etc/localtime` | Dynamic linking, name resolution, and local time |
+| `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | Basic devices |
+
+## Quick start
+
+### Use an image from GHCR
+
+Once the GHCR packages are public, use one of these Dockerfiles to build a derived image. For deployments, pin the image you tested by replacing `:latest` with its `@sha256:…` digest.
+
+**Python**
 
 ```dockerfile
 FROM ghcr.io/ymuichiro/secure-runtime-base-images-for-azure-app-service-python:latest
@@ -58,16 +72,17 @@ COPY --chown=0:10001 --chmod=0440 app.py /app/app.py
 CMD ["/usr/bin/python3", "/app/app.py"]
 ```
 
+**Node.js**
+
 ```dockerfile
 FROM ghcr.io/ymuichiro/secure-runtime-base-images-for-azure-app-service-node:latest
 COPY --chown=0:10001 --chmod=0440 app.js /app/app.js
 CMD ["/app/app.js"]
 ```
 
-### ローカルでビルドする
+### Build locally
 
-Docker Buildx（Bake）で、共通ベースから Python・Node.js 向けの `linux/amd64` イメージをビルドします。
-起動確認は対象アーキテクチャの Linux 環境で実施してください。
+Docker Buildx Bake builds both `linux/amd64` images from the shared base. Run the startup checks on a Linux host with the target architecture.
 
 ```bash
 docker buildx bake --load
@@ -75,11 +90,11 @@ docker run --rm hardening:python /usr/bin/python3 --version
 docker run --rm hardening:node --version
 ```
 
-## GHCR への公開手順
+## Publish to GHCR
 
-1. `docker buildx bake --no-cache --load` で候補を作成し、Docker Scout で各イメージを検査します。例は `docker scout cves --only-severity critical,high local://hardening:python` です。
-2. 検査結果を確認した上で、GitHub Actions の **Build and publish runtime images** を `main` から手動実行します。ワークフローは Dockerfile のビルドチェックとコンテナの起動確認を通過した両イメージを、`sha-<コミット SHA>` と `latest` で登録します。共通ベースはビルド内で使います。
-3. 初回登録後、Packages で Python・Node.js 両方のパッケージを Public に設定します。リポジトリとパッケージの公開設定は個別に管理されます。 [GitHub Docs](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
-4. GHCR にログインしていない Docker 環境で、両方の `docker pull --platform linux/amd64` が成功することを確認します。
+1. Build and scan the candidates with `docker buildx bake --no-cache --load` and Docker Scout. For example, run `docker scout cves --only-severity critical,high local://hardening:python`.
+2. Review the scan results, then run **Build and publish runtime images** from `main` in GitHub Actions. It publishes both runtime images with `sha-<commit SHA>` and `latest` tags after the Dockerfile build checks and startup checks pass. The shared base is an internal build target.
+3. After the first push, set both packages to Public in GitHub Packages. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+4. Verify that both images can be pulled with `docker pull --platform linux/amd64` from a Docker environment without GHCR credentials.
 
-毎回の手動ビルドで Debian パッケージを取り直します。Debian・Node.js の上流イメージと Dockerfile フロントエンドを更新する際は、Dockerfile のダイジェストを更新して再ビルドしてください。Node.js の実行ファイルは上流イメージから取得するため、Debian の APT 更新とは別に更新します。
+[Dependabot](.github/dependabot.yaml) checks the Dockerfile base images and GitHub Actions dependencies weekly. Each publication build fetches fresh Debian packages. Review the Dockerfile frontend and BuildKit builder digests separately when updating the build tools. Node.js updates require a new upstream image digest.
