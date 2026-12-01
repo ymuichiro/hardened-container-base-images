@@ -50,8 +50,21 @@ static void identity(void) {
     if (getresuid(&r, &e, &s)) fail("getresuid");
     if (getresgid(&gr, &ge, &gs)) fail("getresgid");
     if (syscall(SYS_capget, &h, c)) fail("capget");
-    if (r != 10001 || e != r || s != r ||
-        gr != 10001 || ge != gr || gs != gr ||
+    const int expected_identity = r == 10001 && e == r && s == r &&
+                                  gr == 10001 && ge == gr && gs == gr;
+
+    /* Azureが残す継承可能Capabilityだけを破棄し、結果をカーネルから再取得する。 */
+    if (expected_identity &&
+        !c[0].effective && !c[1].effective &&
+        !c[0].permitted && !c[1].permitted &&
+        (c[0].inheritable || c[1].inheritable)) {
+        c[0].inheritable = 0;
+        c[1].inheritable = 0;
+        if (syscall(SYS_capset, &h, c)) fail("capset clear inheritable");
+        if (syscall(SYS_capget, &h, c)) fail("capget after clearing inheritable");
+    }
+
+    if (!expected_identity ||
         c[0].effective || c[1].effective ||
         c[0].permitted || c[1].permitted ||
         c[0].inheritable || c[1].inheritable)

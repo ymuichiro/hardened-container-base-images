@@ -1,6 +1,9 @@
 name: Build and publish runtime images
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions: {}
@@ -50,7 +53,7 @@ jobs:
 
           check_startup() {
             local output
-            if ! output="$(docker run "${run_options[@]}" "$@" 2>&1)"; then
+            if ! output="$(docker run "$@" 2>&1)"; then
               printf '%s\n' "$output" >&2
               return 1
             fi
@@ -59,8 +62,15 @@ jobs:
             grep -Fxq '[hardening] OK: Dumpable=0, procfs denied' <<< "$output"
           }
 
-          check_startup "$python_image" /usr/bin/python3 --version
-          check_startup "$node_image" --version
+          check_startup "${run_options[@]}" "$python_image" /usr/bin/python3 --version
+          check_startup "${run_options[@]}" "$node_image" --version
+
+          # Recreate a nonzero inheritable set with empty effective and permitted sets.
+          check_startup "${run_options[@]}" \
+            --user 0:0 --entrypoint /usr/bin/setpriv \
+            --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --cap-add NET_BIND_SERVICE \
+            "$python_image" --reuid=10001 --regid=10001 --clear-groups --inh-caps=+net_bind_service \
+            /usr/local/bin/hardened-launch /usr/bin/python3 --version
 
       - name: Publish verified images to GHCR
         shell: bash

@@ -15,6 +15,7 @@ Python および Node.js のアプリケーションイメージで `FROM` し�
   `/proc/self/environ` や `/proc/self/mem` 経由での環境変数（シークレット等）やプロセスメモリの読み取りをブロックします。
 - **最小権限での実行**
   非特権ユーザー（`UID/GID 10001`）で動作し、実効・許可・継承の各 Capability セットが空であることを確認します。`no_new_privs` で `exec` 時の特権昇格を抑止します。
+  継承 Capability が残っている場合は、実行ユーザーと実効・許可セットの条件を確認したうえで継承セットを空にし、起動を続ける前に各セットを再検査します。
 - **フェイルクローズ設計**
   ランチャーや読み込まれた共有ライブラリが、保護の設定・検証で失敗を検知した場合は、終了コード `78` で停止します。共有ライブラリの事前検証ではロードに必要な依存関係を確認します。実際に保護が適用されたことは、アプリケーションの起動ログで確認してください。
 
@@ -149,7 +150,7 @@ CMD ["/app/main.cjs"]
 ## GHCR への公開手順
 
 1. `docker buildx bake --no-cache --load` で公開候補をビルドし、各イメージを Docker Scout で検査します。例として、Python は `docker scout cves --only-severity critical,high local://hardening:python` で検査できます。
-2. 検査結果を確認し、GitHub Actions の **Build and publish runtime images** を `main` から手動実行します。ビルドチェックと起動確認を通過した Python と Node.js のイメージを、`sha-<コミット SHA>` と `latest` で登録します。
+2. 検査結果を確認し、変更を `main` にプッシュすると、GitHub Actions の **Build and publish runtime images** が実行されます。ビルドチェックと起動確認を通過した Python と Node.js のイメージを、`sha-<コミット SHA>` と `latest` で登録します。`main` から手動実行することもできます。
 3. 初回登録後、GitHub Packages で両パッケージを Public に設定します。 [GitHub パッケージの可視性](https://docs.github.com/ja/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 4. GHCR の認証情報がない Docker 環境から、両イメージを `docker pull --platform linux/amd64` で取得できることを確認します。
 

@@ -26,6 +26,7 @@ If an application has an **arbitrary file-read vulnerability, such as directory 
   The protections block reads of environment variables, including secrets, and process memory through `/proc/self/environ` and `/proc/self/mem`.
 - **Run with least privilege**
   The application runs as an unprivileged user (`UID/GID 10001`) with empty effective, permitted, and inheritable capability sets. The launcher sets `no_new_privs` to prevent privilege gains during `exec`.
+  If the host supplies inheritable capabilities, the launcher clears them after confirming the user and the empty effective and permitted sets, then rechecks the capability sets before proceeding.
 - **Fail closed**
   If the launcher or the loaded shared library detects a failure while configuring or verifying the protections, the process exits with code `78`. The shared-library precheck verifies that its dependencies resolve. Check the application startup logs to confirm the protections took effect.
 
@@ -160,7 +161,7 @@ When first deploying to an environment, check the application startup logs for b
 ## Publish to GHCR
 
 1. Build the release candidates with `docker buildx bake --no-cache --load` and scan each image with Docker Scout. For example, run `docker scout cves --only-severity critical,high local://hardening:python` to check the Python image.
-2. Review the results and manually run **Build and publish runtime images** from `main` in GitHub Actions. The workflow publishes the Python and Node.js images with `sha-<commit SHA>` and `latest` tags after the build checks and startup checks pass.
+2. Review the results and push the changes to `main` to trigger **Build and publish runtime images** in GitHub Actions. The workflow publishes the Python and Node.js images with `sha-<commit SHA>` and `latest` tags after the build checks and startup checks pass. You can also run it manually from `main`.
 3. After the first push, set both packages to Public in GitHub Packages. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 4. From a Docker environment without GHCR credentials, verify that both images can be fetched with `docker pull --platform linux/amd64`.
 
