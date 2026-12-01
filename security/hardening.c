@@ -99,7 +99,6 @@ __attribute__((constructor)) static void harden(void) {
     protect_memory();
     denied("/proc/self/environ");
     denied("/proc/self/mem");
-    dprintf(2, "[hardening] OK: Dumpable=0, procfs denied\n");
 }
 
 #else
@@ -161,7 +160,6 @@ static void landlock(void) {
     denied("/etc/passwd");
     denied("/proc/self/environ");
     denied("/proc/self/mem");
-    dprintf(2, "[hardening] OK: Landlock ABI=%ld, read allowlist enforced\n", abi);
 }
 
 /* glibc標準の--listで依存関係とpreloadの解決を確認する。
@@ -213,8 +211,6 @@ static void verify_preload(const char *target) {
     if (read_error) reject("glibc loader output read failed");
     if (bad) reject("glibc dependency resolution failed");
     if (!found) reject("glibc preload not resolved");
-
-    dprintf(2, "[hardening] OK: glibc preload resolved\n");
 }
 
 int main(int argc, char **argv) {

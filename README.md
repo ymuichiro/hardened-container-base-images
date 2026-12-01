@@ -28,7 +28,7 @@ If an application has an **arbitrary file-read vulnerability, such as directory 
   The application runs as an unprivileged user (`UID/GID 10001`) with empty effective, permitted, and inheritable capability sets. The launcher sets `no_new_privs` to prevent privilege gains during `exec`.
   If the host supplies inheritable capabilities, the launcher clears them after confirming the user and the empty effective and permitted sets, then rechecks the capability sets before proceeding.
 - **Fail closed**
-  If the launcher or the loaded shared library detects a failure while configuring or verifying the protections, the process exits with code `78`. The shared-library precheck verifies that its dependencies resolve. Check the application startup logs to confirm the protections took effect.
+  If the launcher or the loaded shared library detects a failure while configuring or verifying the protections, it reports the error to standard error (`stderr`) and exits with code `78`. The shared-library precheck verifies that its dependencies resolve.
 
 > **Out of scope**
 >
@@ -83,7 +83,7 @@ docker buildx bake --set "node.tags=${registry}/secure-runtime-node:latest" --pu
 
 The Bake targets set `linux/amd64` for you. On an ARM machine such as an Apple Silicon Mac, use a builder that supports `linux/amd64`. Bake resolves the `base` target internally, so only the runtime images need to be pushed.
 
-For a local build, run `docker buildx bake --load`. On a Linux amd64 host that meets the requirements above, use the following commands to check the startup logs.
+For a local build, run `docker buildx bake --load`. On a Linux amd64 host that meets the requirements above, use the following commands to check that each runtime starts and prints its version.
 
 ```bash
 docker run --rm hardening:python /usr/bin/python3 --version
@@ -138,14 +138,9 @@ Push the application image to your registry and select it in Azure App Service (
 - **Keep temporary file renames in the same directory**
   Landlock restricts `rename` and hard-link creation between directories. These operations can fail with errors such as `EXDEV`. [Linux kernel documentation for Landlock](https://docs.kernel.org/userspace-api/landlock.html)
 
-## Verify the protections after deployment
+## Verify startup after deployment
 
-When first deploying to an environment, check the application startup logs for both lines below. The first line shows the host's Landlock ABI number in place of `...`.
-
-```text
-[hardening] OK: Landlock ABI=..., read allowlist enforced
-[hardening] OK: Dumpable=0, procfs denied
-```
+Successful protection checks are silent. When first deploying to an environment, use the application logs and its HTTP health endpoint to confirm startup. If a protection check fails, look for a `[hardening] FAIL` entry in the container logs.
 
 ## Security precautions
 
