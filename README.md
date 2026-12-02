@@ -117,6 +117,23 @@ CMD ["/app/main.cjs"]
 
 The inherited `ENTRYPOINT` starts `node --disable-sigusr1` through the launcher. Set `CMD` to the script path followed by any arguments the script needs.
 
+#### Add read access for application files
+
+A derived image can add read permissions for its own files under `/opt/<app>` and `/etc/opt/<app>`. Add an `allow-read.conf` file to the Docker build context and copy it into the derived image.
+
+```dockerfile
+COPY --chown=0:0 --chmod=0444 allow-read.conf /etc/hardened/allow-read.conf
+```
+
+List one existing absolute file or directory path per line, using LF line endings and omitting trailing slashes. Blank lines and lines that start with `#` are allowed. The file supports up to 64 entries and 16 KiB.
+
+```text
+/opt/myapp/models
+/etc/opt/myapp/runtime.toml
+```
+
+A directory entry permits reads throughout that directory. Keep credentials, hard links to secret files, and secret mounts out of allowed directories. The launcher loads the root-owned configuration before starting the application. This feature requires the host to allow the `openat2` system call. A configuration error, a symbolic link in a configured path, or a configured path that crosses a mount point causes startup to stop with code `78`. Images without the configuration file use the default permissions.
+
 ### 3. Configure Azure App Service
 
 Push the application image to your registry and select it in Azure App Service (Classic Linux custom containers). For a private registry, configure App Service with permission to pull the image.

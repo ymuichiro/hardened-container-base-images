@@ -3,6 +3,8 @@
 #include <fcntl.h>
 #include <linux/capability.h>
 #include <linux/landlock.h>
+#include <linux/openat2.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -118,6 +120,15 @@ static const char *const optional[] = {
     "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"
 };
 
+static void add_read_rule(int rs, int fd, mode_t mode, const char *reason) {
+    const struct landlock_path_beneath_attr rule = {
+        .parent_fd = fd,
+        .allowed_access = S_ISDIR(mode) ? READ_FS : LANDLOCK_ACCESS_FS_READ_FILE,
+    };
+    if (syscall(SYS_landlock_add_rule, rs, LANDLOCK_RULE_PATH_BENEATH, &rule, 0U))
+        fail(reason);
+}
+
 /* Landlockはinodeに対して適用する。
  * 任意の例外パスが存在しない場合だけスキップする。 */
 static void allow(int rs, const char *path, int may_absent) {
@@ -126,14 +137,136 @@ static void allow(int rs, const char *path, int may_absent) {
     struct stat st;
     if (fd < 0 || fstat(fd, &st)) fail(path);
 
-    struct landlock_path_beneath_attr rule = {
-        .parent_fd = fd,
-        .allowed_access = S_ISDIR(st.st_mode)
-            ? READ_FS : LANDLOCK_ACCESS_FS_READ_FILE
-    };
-    if (syscall(SYS_landlock_add_rule, rs, LANDLOCK_RULE_PATH_BENEATH, &rule, 0U))
-        fail(path);
+    add_read_rule(rs, fd, st.st_mode, path);
     close(fd);
+}
+
+#define READ_POLICY_DIR "/etc/hardened"
+#define READ_POLICY_FILE "allow-read.conf"
+
+enum { MAX_READ_POLICY_SIZE = 16 * 1024, MAX_READ_POLICY_PATHS = 64 };
+
+/* 設定側で指定したパスは、リンクや別のマウントを経由させない。 */
+static int open_policy_path(int dirfd, const char *path, int flags) {
+    const struct open_how how = {
+        .flags = (unsigned int)flags,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV,
+    };
+    return (int)syscall(SYS_openat2, dirfd, path, &how, sizeof(how));
+}
+
+static struct stat policy_status(int fd) {
+    struct stat st;
+    if (fstat(fd, &st)) fail("stat additional read policy");
+    if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)))
+        reject("additional read policy must be root-owned and protected from writes");
+    return st;
+}
+
+static int open_policy_directory(int parent, const char *name) {
+    int fd = open_policy_path(parent, name, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) fail("open additional read policy directory");
+    policy_status(fd);
+    return fd;
+}
+
+static int is_application_path(const char *path) {
+    const char *component;
+    if (!strncmp(path, "/opt/", sizeof("/opt/") - 1))
+        component = path + sizeof("/opt/") - 1;
+    else if (!strncmp(path, "/etc/opt/", sizeof("/etc/opt/") - 1))
+        component = path + sizeof("/etc/opt/") - 1;
+    else
+        return 0;
+
+    for (const char *end = component; ; ++end) {
+        if (*end != '/' && *end != '\0') continue;
+        const size_t length = (size_t)(end - component);
+        if (length == 0 || (length == 1 && component[0] == '.') ||
+            (length == 2 && component[0] == '.' && component[1] == '.'))
+            return 0;
+        if (*end == '\0') return 1;
+        component = end + 1;
+    }
+}
+
+static void add_policy_path(int rs, int root, const char *path) {
+    if (strlen(path) >= PATH_MAX || !is_application_path(path))
+        reject("invalid additional read path");
+
+    int fd = open_policy_path(root, path + 1, O_PATH | O_CLOEXEC);
+    if (fd < 0) fail("open additional read path");
+    struct stat st;
+    if (fstat(fd, &st)) fail("stat additional read path");
+    if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))
+        reject("additional read path must be a regular file or directory");
+    add_read_rule(rs, fd, st.st_mode, "add additional read rule");
+    close(fd);
+}
+
+static void read_policy(int rs, int root, int fd) {
+    /* 上限より1バイト多く読み、切り詰めた設定を適用しない。 */
+    char buffer[MAX_READ_POLICY_SIZE + 1];
+    size_t size = 0;
+    for (;;) {
+        const ssize_t count = read(fd, buffer + size, sizeof buffer - size);
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0) fail("read additional read policy");
+        if (count == 0) break;
+        size += (size_t)count;
+        if (size == sizeof buffer) reject("additional read policy is too large");
+    }
+
+    size_t start = 0;
+    size_t paths = 0;
+    for (size_t i = 0; i <= size; ++i) {
+        if (i < size && buffer[i] != '\n') {
+            const unsigned char byte = (unsigned char)buffer[i];
+            if (byte < 32 || byte == 127)
+                reject("control character in additional read policy");
+            continue;
+        }
+
+        buffer[i] = '\0';
+        if (i > start && buffer[start] != '#') {
+            if (++paths > MAX_READ_POLICY_PATHS)
+                reject("too many additional read paths");
+            add_policy_path(rs, root, buffer + start);
+        }
+        start = i + 1;
+    }
+}
+
+static void allow_additional_paths(int rs) {
+    /* オプションの設定がない場合は従来の起動経路と同じシステムコールで進む。 */
+    struct stat st;
+    if (lstat(READ_POLICY_DIR, &st)) {
+        if (errno == ENOENT) return;
+        fail("find additional read policy directory");
+    }
+    if (!S_ISDIR(st.st_mode)) reject("invalid additional read policy directory");
+    if (lstat(READ_POLICY_DIR "/" READ_POLICY_FILE, &st)) {
+        if (errno == ENOENT) return;
+        fail("find additional read policy");
+    }
+
+    int root = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0) fail("open additional read policy root");
+    policy_status(root);
+    int etc = open_policy_directory(root, "etc");
+    int dir = open_policy_directory(etc, "hardened");
+    close(etc);
+
+    int fd = open_policy_path(dir, READ_POLICY_FILE,
+                              O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) fail("open additional read policy");
+    close(dir);
+    st = policy_status(fd);
+    if (!S_ISREG(st.st_mode))
+        reject("additional read policy must be a regular file");
+    read_policy(rs, root, fd);
+    close(fd);
+    close(root);
 }
 
 /* Azure実測水準のABI 3以上を要求する。
@@ -154,6 +287,7 @@ static void landlock(void) {
         allow(rs, required[i], 0);
     for (size_t i = 0; i < sizeof optional / sizeof *optional; ++i)
         allow(rs, optional[i], 1);
+    allow_additional_paths(rs);
 
     if (syscall(SYS_landlock_restrict_self, rs, 0U))
         fail("landlock_restrict_self");

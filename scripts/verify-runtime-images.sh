@@ -58,3 +58,84 @@ if [[ "$failure_status" != 78 || "$failure_output" != "$expected_failure" ]]; th
   printf 'Unexpected startup failure (exit %s): %s\n' "$failure_status" "$failure_output" >&2
   exit 1
 fi
+
+# Exercise policy configuration through the same COPY instruction used by derived images.
+fixture_dir="$(mktemp -d)"
+fixture_image="runtime-read-policy-check:$$-$RANDOM"
+fixture_targets=(allowed protected writable symlink)
+cleanup_fixtures() {
+  local target
+  for target in "${fixture_targets[@]}" base; do
+    docker image rm "${fixture_image}-$target" >/dev/null 2>&1 || true
+  done
+  rm -rf -- "$fixture_dir"
+}
+trap cleanup_fixtures EXIT
+
+cat > "$fixture_dir/allowed.conf" <<'POLICY'
+# Grant access to the models directory and one application configuration file.
+
+/opt/policy-check/models
+/etc/opt/policy-check/config.toml
+POLICY
+printf '%s\n' '/etc/group' > "$fixture_dir/protected.conf"
+printf '%s\n' '/opt/policy-check/models-link' > "$fixture_dir/symlink.conf"
+
+cat > "$fixture_dir/Dockerfile" <<'DOCKERFILE'
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS fixtures
+USER 0:0
+RUN mkdir -p /opt/policy-check/models /etc/opt/policy-check \
+    && printf 'model\n' > /opt/policy-check/models/model.txt \
+    && printf 'outside\n' > /opt/policy-check/outside.txt \
+    && printf 'setting = true\n' > /etc/opt/policy-check/config.toml \
+    && printf 'outside\n' > /etc/opt/policy-check/outside.toml \
+    && ln -s models /opt/policy-check/models-link
+USER 10001:10001
+
+FROM fixtures AS allowed
+COPY --chown=0:0 --chmod=0444 allowed.conf /etc/hardened/allow-read.conf
+
+FROM fixtures AS protected
+COPY --chown=0:0 --chmod=0444 protected.conf /etc/hardened/allow-read.conf
+
+FROM fixtures AS writable
+COPY --chown=0:10001 --chmod=0664 allowed.conf /etc/hardened/allow-read.conf
+
+FROM fixtures AS symlink
+COPY --chown=0:0 --chmod=0444 symlink.conf /etc/hardened/allow-read.conf
+DOCKERFILE
+
+docker image tag "$python_image" "${fixture_image}-base"
+fixture_builder="$(docker context show)"
+for target in "${fixture_targets[@]}"; do
+  docker build --builder "$fixture_builder" --network none --quiet \
+    --build-arg "BASE_IMAGE=${fixture_image}-base" --target "$target" \
+    --tag "${fixture_image}-$target" "$fixture_dir" >/dev/null
+done
+
+policy_check='from pathlib import Path
+
+assert Path("/opt/policy-check/models/model.txt").read_text() == "model\n"
+assert Path("/etc/opt/policy-check/config.toml").read_text() == "setting = true\n"
+for path in ("/opt/policy-check/outside.txt", "/etc/opt/policy-check/outside.toml",
+             "/etc/passwd", "/etc/group"):
+    try:
+        Path(path).read_bytes()
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError(f"read access should be denied for {path}")
+print("startup verified")'
+check_startup "${run_options[@]}" "${fixture_image}-allowed" /usr/bin/python3 -c "$policy_check"
+
+for target in protected writable symlink; do
+  failure_status=0
+  failure_output="$(docker run "${run_options[@]}" "${fixture_image}-$target" \
+    /usr/bin/python3 --version 2>&1 >/dev/null)" || failure_status=$?
+  if [[ "$failure_status" != 78 || "$failure_output" != '[hardening] FAIL:'* ]]; then
+    printf 'Expected %s configuration to fail on stderr (exit %s): %s\n' \
+      "$target" "$failure_status" "$failure_output" >&2
+    exit 1
+  fi
+done

@@ -44,6 +44,7 @@ RUN groupadd --gid 10001 app \
         --shell /usr/sbin/nologin \
         app \
     && install -d -o 0 -g 10001 -m 0550 /app \
+    && install -d -o 0 -g 0 -m 0755 /etc/hardened \
     && install -d -o 0 -g 0 -m 0555 /usr/local/lib/hardened \
     && install -d -o 0 -g 0 -m 0755 /usr/share/doc/secure-runtime-base-images
 
