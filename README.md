@@ -23,7 +23,7 @@ If an application has an **arbitrary file-read vulnerability, such as directory 
 - **Block reads outside allowed paths (Landlock)**
   The kernel permits file reads and directory listings only in the locations needed by the application and its runtime.
 - **Protect environment variables and process memory (Dumpable / procfs controls)**
-  The protections block reads of environment variables, including secrets, and process memory through `/proc/self/environ` and `/proc/self/mem`.
+  The launcher disables dumpability. The default read policy also blocks reads through `/proc/self/environ` and `/proc/self/mem`.
 - **Run with least privilege**
   The application runs as an unprivileged user (`UID/GID 10001`) with empty effective, permitted, and inheritable capability sets. The launcher sets `no_new_privs` to prevent privilege gains during `exec`.
   If the host supplies inheritable capabilities, the launcher clears them after confirming the user and the empty effective and permitted sets, then rechecks the capability sets before proceeding.
@@ -51,7 +51,7 @@ The images include Debian 13 Slim (glibc), a minimal runtime, and a launcher and
 
 ### Allowed read paths
 
-The paths below are readable by the application, subject to the usual file permissions. A directory rule also permits reading its contents. Landlock follows the resolved filesystem path, so a symbolic link to an allowed file can also be used to read it. Reads from `/proc`, `/sys`, `/home`, `/etc/passwd`, and `/etc/group` are denied.
+The paths below are readable by the application, subject to the usual file permissions. A directory rule also permits reading its contents. Landlock follows the resolved filesystem path, so a symbolic link to an allowed file can also be used to read it. The default policy denies reads from `/proc`, `/sys`, `/home`, `/etc/passwd`, and `/etc/group`.
 
 | Path | Purpose |
 | --- | --- |
@@ -119,20 +119,20 @@ The inherited `ENTRYPOINT` starts `node --disable-sigusr1` through the launcher.
 
 #### Add read access for application files
 
-A derived image can add read permissions for its own files under `/opt/<app>` and `/etc/opt/<app>`. Add an `allow-read.conf` file to the Docker build context and copy it into the derived image.
+A derived image can add read permissions for files or directories it needs. Add an `allow-read.conf` file to the Docker build context and copy it into the derived image.
 
 ```dockerfile
 COPY --chown=0:0 --chmod=0444 allow-read.conf /etc/hardened/allow-read.conf
 ```
 
-List one existing absolute file or directory path per line, using LF line endings and omitting trailing slashes. Blank lines and lines that start with `#` are allowed. The file supports up to 64 entries and 16 KiB.
+List one path per line. Use absolute paths to make the intended locations clear. Blank lines and lines that start with `#` are allowed.
 
 ```text
 /opt/myapp/models
 /etc/opt/myapp/runtime.toml
 ```
 
-A directory entry permits reads throughout that directory. Keep credentials, hard links to secret files, and secret mounts out of allowed directories. The launcher loads the root-owned configuration before starting the application. This feature requires the host to allow the `openat2` system call. A configuration error, a symbolic link in a configured path, or a configured path that crosses a mount point causes startup to stop with code `78`. Images without the configuration file use the default permissions.
+A directory entry permits reads throughout that directory, subject to normal OS permissions. The derived-image developer is responsible for the paths they grant. Adding a path can expose files that the default policy protects. If the launcher cannot open or register a listed path, it reports the error to standard error and exits with code `78`. Images without entries use the default policy and its startup read-denial checks.
 
 ### 3. Configure Azure App Service
 

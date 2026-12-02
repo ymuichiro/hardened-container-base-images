@@ -62,7 +62,7 @@ fi
 # Exercise policy configuration through the same COPY instruction used by derived images.
 fixture_dir="$(mktemp -d)"
 fixture_image="runtime-read-policy-check:$$-$RANDOM"
-fixture_targets=(allowed protected writable symlink)
+fixture_targets=(allowed override missing)
 cleanup_fixtures() {
   local target
   for target in "${fixture_targets[@]}" base; do
@@ -75,11 +75,11 @@ trap cleanup_fixtures EXIT
 cat > "$fixture_dir/allowed.conf" <<'POLICY'
 # Grant access to the models directory and one application configuration file.
 
-/opt/policy-check/models
+/opt/policy-check/models-link
 /etc/opt/policy-check/config.toml
 POLICY
-printf '%s\n' '/etc/group' > "$fixture_dir/protected.conf"
-printf '%s\n' '/opt/policy-check/models-link' > "$fixture_dir/symlink.conf"
+printf '%s\r\n' '/etc/passwd' '/etc/group' '/proc' > "$fixture_dir/override.conf"
+printf '%s\n' '/opt/policy-check/missing' > "$fixture_dir/missing.conf"
 
 cat > "$fixture_dir/Dockerfile" <<'DOCKERFILE'
 ARG BASE_IMAGE
@@ -96,14 +96,11 @@ USER 10001:10001
 FROM fixtures AS allowed
 COPY --chown=0:0 --chmod=0444 allowed.conf /etc/hardened/allow-read.conf
 
-FROM fixtures AS protected
-COPY --chown=0:0 --chmod=0444 protected.conf /etc/hardened/allow-read.conf
+FROM fixtures AS override
+COPY --chown=0:0 --chmod=0444 override.conf /etc/hardened/allow-read.conf
 
-FROM fixtures AS writable
-COPY --chown=0:10001 --chmod=0664 allowed.conf /etc/hardened/allow-read.conf
-
-FROM fixtures AS symlink
-COPY --chown=0:0 --chmod=0444 symlink.conf /etc/hardened/allow-read.conf
+FROM fixtures AS missing
+COPY --chown=0:0 --chmod=0444 missing.conf /etc/hardened/allow-read.conf
 DOCKERFILE
 
 docker image tag "$python_image" "${fixture_image}-base"
@@ -129,13 +126,17 @@ for path in ("/opt/policy-check/outside.txt", "/etc/opt/policy-check/outside.tom
 print("startup verified")'
 check_startup "${run_options[@]}" "${fixture_image}-allowed" /usr/bin/python3 -c "$policy_check"
 
-for target in protected writable symlink; do
-  failure_status=0
-  failure_output="$(docker run "${run_options[@]}" "${fixture_image}-$target" \
-    /usr/bin/python3 --version 2>&1 >/dev/null)" || failure_status=$?
-  if [[ "$failure_status" != 78 || "$failure_output" != '[hardening] FAIL:'* ]]; then
-    printf 'Expected %s configuration to fail on stderr (exit %s): %s\n' \
-      "$target" "$failure_status" "$failure_output" >&2
-    exit 1
-  fi
-done
+override_check='import os
+
+for path in ("/etc/passwd", "/etc/group", "/proc/self/status"):
+    os.close(os.open(path, os.O_RDONLY))
+print("startup verified")'
+check_startup "${run_options[@]}" "${fixture_image}-override" /usr/bin/python3 -c "$override_check"
+
+failure_status=0
+failure_output="$(docker run "${run_options[@]}" "${fixture_image}-missing" \
+  /usr/bin/python3 --version 2>&1 >/dev/null)" || failure_status=$?
+if [[ "$failure_status" != 78 || "$failure_output" != '[hardening] FAIL:'* ]]; then
+  printf 'Expected a missing path to fail on stderr (exit %s): %s\n' "$failure_status" "$failure_output" >&2
+  exit 1
+fi
