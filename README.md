@@ -21,7 +21,7 @@ Use them as the `FROM` image for your Python or Node.js application.
 If an application has an **arbitrary file-read vulnerability, such as directory traversal**, these images use OS-level controls to **limit exposure of sensitive information**.
 
 - **Block reads outside allowed paths (Landlock)**
-  The kernel permits file reads and directory listings only in the locations needed by the application and its runtime.
+  When Landlock is available, the kernel restricts file reads and directory listings to the allowed paths.
 - **Protect environment variables and process memory (Dumpable / procfs controls)**
   The launcher disables dumpability. The default read policy also blocks reads through `/proc/self/environ` and `/proc/self/mem`.
 - **Run with least privilege**
@@ -36,7 +36,11 @@ If an application has an **arbitrary file-read vulnerability, such as directory 
 
 ## Requirements
 
-The host must run `linux/amd64`, support Landlock ABI 3 or later, and permit the system calls the launcher uses. Run executables dynamically linked against the glibc supplied in the image.
+The host must run `linux/amd64` and permit the system calls the launcher uses. Run executables dynamically linked against the glibc supplied in the image.
+
+Landlock read restrictions require ABI 3 or later. If Landlock is unavailable, disabled, or below ABI 3, the launcher prints one warning to stdout and continues with Linux file permissions. The default and additional read allowlists are inactive in this mode.
+
+If `close_range` is unavailable, the launcher closes inherited file descriptors numbered 3 and above through `/proc/self/fd`. Startup stops if the launcher cannot close them.
 
 ## Included images
 
@@ -51,7 +55,7 @@ The images include Debian 13 Slim (glibc), a minimal runtime, and a launcher and
 
 ### Allowed read paths
 
-The paths below are readable by the application, subject to the usual file permissions. A directory rule also permits reading its contents. Landlock follows the resolved filesystem path, so a symbolic link to an allowed file can also be used to read it. The default policy denies reads from `/proc`, `/sys`, `/home`, `/etc/passwd`, and `/etc/group`.
+With Landlock active, the paths below are readable by the application subject to the usual file permissions. A directory rule also permits reading its contents. Landlock follows the resolved filesystem path, so a symbolic link to an allowed file can also be used to read it. The default policy denies reads from `/proc`, `/sys`, `/home`, `/etc/passwd`, and `/etc/group`.
 
 | Path | Purpose |
 | --- | --- |

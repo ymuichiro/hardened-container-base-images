@@ -141,3 +141,43 @@ if [[ "$failure_status" != 78 || "$failure_output" != '[hardening] FAIL:'* ]]; t
   printf 'Expected a missing path to fail on stderr (exit %s): %s\n' "$failure_status" "$failure_output" >&2
   exit 1
 fi
+
+# Inject ENOSYS to exercise both fallbacks on a current kernel.
+enosys_profile() {
+  printf '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["%s"],"action":"SCMP_ACT_ERRNO","errnoRet":38}]}\n' "$1"
+}
+enosys_profile close_range > "$fixture_dir/no-close-range.json"
+enosys_profile landlock_create_ruleset > "$fixture_dir/no-landlock.json"
+
+fd_setup='import os
+import sys
+
+os.dup2(os.open("/dev/null", os.O_RDONLY), 42, inheritable=True)
+launcher = "/usr/local/bin/hardened-launch"
+os.execv(launcher, [launcher, "/usr/bin/python3", "-c", sys.argv[1]])'
+fd_check='import errno
+import os
+
+try:
+    os.fstat(42)
+except OSError as error:
+    assert error.errno == errno.EBADF
+else:
+    raise AssertionError("descriptor 42 was inherited")
+'
+check_startup "${run_options[@]}" --security-opt "seccomp=$fixture_dir/no-close-range.json" \
+  --entrypoint /usr/bin/python3 "$python_image" -c "$fd_setup" "$fd_check$python_check"
+
+unrestricted_check='import os
+
+assert os.stat("/proc/self/environ").st_uid == 0
+os.close(os.open("/opt/policy-check/outside.txt", os.O_RDONLY))
+print("startup verified")'
+warning='[hardening] WARN: Landlock ABI 3 unavailable; file read restrictions disabled'
+if ! output="$(docker run "${run_options[@]}" --security-opt "seccomp=$fixture_dir/no-landlock.json" \
+  "${fixture_image}-allowed" /usr/bin/python3 -c "$unrestricted_check" 2>"$fixture_dir/landlock.stderr")" ||
+  [[ -s "$fixture_dir/landlock.stderr" || "$output" != "$warning"$'\nstartup verified' ]]; then
+  printf 'Expected startup with one Landlock warning on stdout: %s\n' "$output" >&2
+  cat "$fixture_dir/landlock.stderr" >&2
+  exit 1
+fi

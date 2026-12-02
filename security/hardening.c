@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/capability.h>
 #include <linux/landlock.h>
 #include <stdio.h>
@@ -148,14 +150,18 @@ static void allow_additional_paths(int rs) {
     fclose(policy);
 }
 
-/* Azure実測水準のABI 3以上を要求する。
- * 読み取りのみ制御し、書き込み・実行の独自制限は設けない。
+/* ABI 3未満ではファイル読み取りの制限を適用しない。
  * REFERはLandlockの仕様により既定で拒否される。 */
 static void landlock(void) {
-    long abi = syscall(SYS_landlock_create_ruleset, NULL, 0U,
-                       LANDLOCK_CREATE_RULESET_VERSION);
-    if (abi < 0) fail("Landlock ABI detection");
-    if (abi < 3) reject("Landlock ABI >= 3 required");
+    const long abi = syscall(SYS_landlock_create_ruleset, NULL, 0U,
+                             LANDLOCK_CREATE_RULESET_VERSION);
+    if (abi < 0 && errno != ENOSYS && errno != EOPNOTSUPP)
+        fail("Landlock ABI detection");
+    if (abi < 3) {
+        dprintf(STDOUT_FILENO,
+                "[hardening] WARN: Landlock ABI 3 unavailable; file read restrictions disabled\n");
+        return;
+    }
 
     struct landlock_ruleset_attr attr = { .handled_access_fs = READ_FS };
     int rs = (int)syscall(SYS_landlock_create_ruleset,
@@ -224,6 +230,34 @@ static void verify_preload(const char *target) {
     if (!found) reject("glibc preload not resolved");
 }
 
+/* close_range がないカーネルでは、実際に開いている FD だけを閉じる。 */
+static void close_inherited_fds(void) {
+    if (close_range(3, ~0U, 0) == 0) return;
+    if (errno != ENOSYS) fail("close_range");
+
+    DIR *fds = opendir("/proc/self/fd");
+    if (!fds) fail("open /proc/self/fd");
+    const int scan_fd = dirfd(fds);
+    if (scan_fd < 0) fail("dirfd /proc/self/fd");
+
+    for (;;) {
+        errno = 0;
+        const struct dirent *entry = readdir(fds);
+        if (!entry) {
+            if (errno) fail("read /proc/self/fd");
+            break;
+        }
+
+        char *end;
+        const long fd = strtol(entry->d_name, &end, 10);
+        if (end == entry->d_name || *end || fd < 3 || fd > INT_MAX || fd == scan_fd)
+            continue;
+        if (close((int)fd)) fail("close inherited fd");
+    }
+
+    if (closedir(fds)) fail("close /proc/self/fd");
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || argv[1][0] != '/')
         reject("absolute executable CMD required");
@@ -236,8 +270,7 @@ int main(int argc, char **argv) {
         fail("PR_SET_NO_NEW_PRIVS");
     if (setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0}))
         fail("RLIMIT_CORE");
-    if (close_range(3, ~0U, 0))
-        fail("close_range");
+    close_inherited_fds();
 
     landlock();
     verify_preload(argv[1]);
