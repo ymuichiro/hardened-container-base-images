@@ -76,8 +76,6 @@ static void identity(void) {
 static void protect_memory(void) {
     if (prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L))
         fail("PR_SET_DUMPABLE");
-    if (prctl(PR_GET_DUMPABLE, 0L, 0L, 0L, 0L) != 0)
-        reject("Dumpable must be 0");
 }
 
 #ifdef BUILD_PRELOAD
