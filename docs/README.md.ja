@@ -40,18 +40,19 @@ Debian 13 Slim（glibc）をベースに、最小限のランタイムと保護�
 
 ### 読み取りが許可される領域
 
-アプリケーションがファイルを読み取れるのは、原則として以下のパスです。`/proc`、`/sys`、`/home` および表にない `/etc` 配下は読み取りを拒否します。
+アプリケーションは、通常のファイルパーミッションの範囲内で、以下のパスと許可されたディレクトリの配下を読み取れます。Landlock はシンボリックリンクの参照先で判定するため、参照先が許可されていればリンク経由でも読み取れます。`/proc`、`/sys`、`/home`、`/etc/passwd`、`/etc/group` の読み取りは拒否します。
 
 | パス | 用途 |
 | --- | --- |
 | `/app` | アプリケーションコード、依存パッケージ |
 | `/opt/venv` | Python 仮想環境（存在する場合） |
 | `/tmp` | 一時ファイル |
-| `/usr/bin`、`/usr/local/bin` | 言語ランタイム、標準コマンド |
-| `/usr/lib`、`/usr/local/lib` | 共有ライブラリ、標準ライブラリ |
-| `/usr/share/zoneinfo`、`/usr/share/ca-certificates`、`/usr/share/locale` | タイムゾーン、CA 証明書、ロケール |
+| `/usr/bin`、`/usr/sbin`、`/usr/local/bin`、`/usr/local/sbin` | 言語ランタイム、標準コマンド |
+| `/usr/lib`、`/usr/libexec`、`/usr/local/lib`、`/usr/local/libexec` | 共有ライブラリ、標準ライブラリ、補助プログラム |
+| `/usr/share`、`/usr/local/share` | タイムゾーン、CA 証明書、ロケール、フォントなどの配布データ |
 | `/etc/ssl/certs`、`/etc/ssl/openssl.cnf` | TLS 証明書および設定 |
 | `/etc/ld.so.cache`、`/etc/nsswitch.conf`、`/etc/resolv.conf`、`/etc/hosts`、`/etc/gai.conf`、`/etc/host.conf`、`/etc/localtime` | 動的リンク、名前解決、時刻設定 |
+| `/etc/mime.types`、`/etc/services`、`/etc/protocols` | MIME タイプ、サービス名、プロトコル番号の対応表 |
 | `/dev/null`、`/dev/zero`、`/dev/urandom`、`/dev/random` | 基本デバイス |
 
 ## クイックスタート

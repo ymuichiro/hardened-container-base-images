@@ -19,8 +19,21 @@ check_startup() {
 }
 
 # procfs files are owned by root after the preload disables dumpability.
-python_check='import os
+python_check='import mimetypes
+import os
+import socket
+
 assert os.stat("/proc/self/environ").st_uid == 0
+assert os.listdir("/usr/share")
+assert mimetypes.guess_file_type("/app/example.txt")[0] == "text/plain"
+assert socket.getservbyname("https", "tcp") == 443
+assert socket.getprotobyname("tcp") == 6
+for path in ("/etc/passwd", "/etc/group"):
+    try:
+        with open(path, "rb"):
+            raise AssertionError(f"read access should be denied for {path}")
+    except PermissionError:
+        pass
 print("startup verified")'
 node_check='const assert = require("node:assert/strict");
 const fs = require("node:fs");

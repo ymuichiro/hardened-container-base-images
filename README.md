@@ -51,18 +51,19 @@ The images include Debian 13 Slim (glibc), a minimal runtime, and a launcher and
 
 ### Allowed read paths
 
-The paths below are readable by the application, subject to the usual file permissions. Reads from `/proc`, `/sys`, `/home`, and unlisted paths under `/etc` are denied.
+The paths below are readable by the application, subject to the usual file permissions. A directory rule also permits reading its contents. Landlock follows the resolved filesystem path, so a symbolic link to an allowed file can also be used to read it. Reads from `/proc`, `/sys`, `/home`, `/etc/passwd`, and `/etc/group` are denied.
 
 | Path | Purpose |
 | --- | --- |
 | `/app` | Application code and dependencies |
 | `/opt/venv` | Python virtual environment, if present |
 | `/tmp` | Temporary files |
-| `/usr/bin`, `/usr/local/bin` | Runtimes and standard commands |
-| `/usr/lib`, `/usr/local/lib` | Shared and standard libraries |
-| `/usr/share/zoneinfo`, `/usr/share/ca-certificates`, `/usr/share/locale` | Time zones, CA certificates, and locale data |
+| `/usr/bin`, `/usr/sbin`, `/usr/local/bin`, `/usr/local/sbin` | Runtimes and standard commands |
+| `/usr/lib`, `/usr/libexec`, `/usr/local/lib`, `/usr/local/libexec` | Shared libraries, standard libraries, and helper programs |
+| `/usr/share`, `/usr/local/share` | Package data such as time zones, CA certificates, locales, and fonts |
 | `/etc/ssl/certs`, `/etc/ssl/openssl.cnf` | TLS certificates and configuration |
 | `/etc/ld.so.cache`, `/etc/nsswitch.conf`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/gai.conf`, `/etc/host.conf`, `/etc/localtime` | Dynamic linking, name resolution, and local time |
+| `/etc/mime.types`, `/etc/services`, `/etc/protocols` | MIME types, service names, and protocol numbers |
 | `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | Basic devices |
 
 ## Quick start

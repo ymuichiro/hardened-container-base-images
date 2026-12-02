@@ -109,8 +109,10 @@ static const char *const required[] = {
     "/app", "/tmp", "/usr/bin", "/usr/local/bin", "/usr/lib", "/usr/local/lib"
 };
 static const char *const optional[] = {
-    "/opt/venv", "/usr/share/zoneinfo", "/usr/share/ca-certificates",
-    "/usr/share/locale", "/etc/ssl/certs", "/etc/ssl/openssl.cnf",
+    "/opt/venv", "/usr/sbin", "/usr/libexec", "/usr/share",
+    "/usr/local/sbin", "/usr/local/libexec", "/usr/local/share",
+    "/etc/ssl/certs", "/etc/ssl/openssl.cnf",
+    "/etc/mime.types", "/etc/services", "/etc/protocols",
     "/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/resolv.conf",
     "/etc/hosts", "/etc/gai.conf", "/etc/host.conf", "/etc/localtime",
     "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"
