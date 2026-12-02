@@ -23,7 +23,7 @@ If an application has an **arbitrary file-read vulnerability, such as directory 
 - **Block reads outside allowed paths (Landlock)**
   The kernel permits file reads and directory listings only in the locations needed by the application and its runtime.
 - **Protect environment variables and process memory (Dumpable / procfs controls)**
-  The protections block reads of environment variables, including secrets, and process memory through `/proc/self/environ` and `/proc/self/mem`.
+  The launcher disables dumpability. The default read policy also blocks reads through `/proc/self/environ` and `/proc/self/mem`.
 - **Run with least privilege**
   The application runs as an unprivileged user (`UID/GID 10001`) with empty effective, permitted, and inheritable capability sets. The launcher sets `no_new_privs` to prevent privilege gains during `exec`.
   If the host supplies inheritable capabilities, the launcher clears them after confirming the user and the empty effective and permitted sets, then rechecks the capability sets before proceeding.
@@ -51,18 +51,19 @@ The images include Debian 13 Slim (glibc), a minimal runtime, and a launcher and
 
 ### Allowed read paths
 
-The paths below are readable by the application, subject to the usual file permissions. Reads from `/proc`, `/sys`, `/home`, and unlisted paths under `/etc` are denied.
+The paths below are readable by the application, subject to the usual file permissions. A directory rule also permits reading its contents. Landlock follows the resolved filesystem path, so a symbolic link to an allowed file can also be used to read it. The default policy denies reads from `/proc`, `/sys`, `/home`, `/etc/passwd`, and `/etc/group`.
 
 | Path | Purpose |
 | --- | --- |
 | `/app` | Application code and dependencies |
 | `/opt/venv` | Python virtual environment, if present |
 | `/tmp` | Temporary files |
-| `/usr/bin`, `/usr/local/bin` | Runtimes and standard commands |
-| `/usr/lib`, `/usr/local/lib` | Shared and standard libraries |
-| `/usr/share/zoneinfo`, `/usr/share/ca-certificates`, `/usr/share/locale` | Time zones, CA certificates, and locale data |
+| `/usr/bin`, `/usr/sbin`, `/usr/local/bin`, `/usr/local/sbin` | Runtimes and standard commands |
+| `/usr/lib`, `/usr/libexec`, `/usr/local/lib`, `/usr/local/libexec` | Shared libraries, standard libraries, and helper programs |
+| `/usr/share`, `/usr/local/share` | Package data such as time zones, CA certificates, locales, and fonts |
 | `/etc/ssl/certs`, `/etc/ssl/openssl.cnf` | TLS certificates and configuration |
 | `/etc/ld.so.cache`, `/etc/nsswitch.conf`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/gai.conf`, `/etc/host.conf`, `/etc/localtime` | Dynamic linking, name resolution, and local time |
+| `/etc/mime.types`, `/etc/services`, `/etc/protocols` | MIME types, service names, and protocol numbers |
 | `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | Basic devices |
 
 ## Quick start
@@ -115,6 +116,23 @@ CMD ["/app/main.cjs"]
 ```
 
 The inherited `ENTRYPOINT` starts `node --disable-sigusr1` through the launcher. Set `CMD` to the script path followed by any arguments the script needs.
+
+#### Add read access for application files
+
+A derived image can add read permissions for files or directories it needs. Add an `allow-read.conf` file to the Docker build context and copy it into the derived image.
+
+```dockerfile
+COPY --chown=0:0 --chmod=0444 allow-read.conf /etc/hardened/allow-read.conf
+```
+
+List one path per line. Use absolute paths to make the intended locations clear. Blank lines and lines that start with `#` are allowed.
+
+```text
+/opt/myapp/models
+/etc/opt/myapp/runtime.toml
+```
+
+A directory entry permits reads throughout that directory, subject to normal OS permissions. The derived-image developer is responsible for the paths they grant. Adding a path can expose files that the default policy protects. If the launcher cannot open or register a listed path, it reports the error to standard error and exits with code `78`. Images without entries use the default policy.
 
 ### 3. Configure Azure App Service
 

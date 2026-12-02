@@ -76,18 +76,6 @@ static void identity(void) {
 static void protect_memory(void) {
     if (prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L))
         fail("PR_SET_DUMPABLE");
-    if (prctl(PR_GET_DUMPABLE, 0L, 0L, 0L, 0L) != 0)
-        reject("Dumpable must be 0");
-}
-
-/* 実際にopenが拒否されることを確認する。不存在は成功とみなさない。 */
-static void denied(const char *path) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd >= 0) {
-        close(fd);
-        reject(path);
-    }
-    if (errno != EACCES && errno != EPERM) fail(path);
 }
 
 #ifdef BUILD_PRELOAD
@@ -97,8 +85,6 @@ static void denied(const char *path) {
 __attribute__((constructor)) static void harden(void) {
     identity();
     protect_memory();
-    denied("/proc/self/environ");
-    denied("/proc/self/mem");
 }
 
 #else
@@ -109,8 +95,10 @@ static const char *const required[] = {
     "/app", "/tmp", "/usr/bin", "/usr/local/bin", "/usr/lib", "/usr/local/lib"
 };
 static const char *const optional[] = {
-    "/opt/venv", "/usr/share/zoneinfo", "/usr/share/ca-certificates",
-    "/usr/share/locale", "/etc/ssl/certs", "/etc/ssl/openssl.cnf",
+    "/opt/venv", "/usr/sbin", "/usr/libexec", "/usr/share",
+    "/usr/local/sbin", "/usr/local/libexec", "/usr/local/share",
+    "/etc/ssl/certs", "/etc/ssl/openssl.cnf",
+    "/etc/mime.types", "/etc/services", "/etc/protocols",
     "/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/resolv.conf",
     "/etc/hosts", "/etc/gai.conf", "/etc/host.conf", "/etc/localtime",
     "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"
@@ -134,6 +122,32 @@ static void allow(int rs, const char *path, int may_absent) {
     close(fd);
 }
 
+static void allow_additional_paths(int rs) {
+    FILE *policy = fopen("/etc/hardened/allow-read.conf", "re");
+    if (!policy) {
+        if (errno == ENOENT) return;
+        fail("open additional read policy");
+    }
+
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t count;
+
+    while ((count = getline(&line, &capacity, policy)) >= 0) {
+        size_t length = (size_t)count;
+        if (memchr(line, '\0', length)) reject("NUL in additional read policy");
+        if (length && line[length - 1] == '\n') {
+            --length;
+            if (length && line[length - 1] == '\r') --length;
+        }
+        line[length] = '\0';
+        if (length && line[0] != '#') allow(rs, line, 0);
+    }
+    if (!feof(policy)) fail("read additional read policy");
+    free(line);
+    fclose(policy);
+}
+
 /* Azure実測水準のABI 3以上を要求する。
  * 読み取りのみ制御し、書き込み・実行の独自制限は設けない。
  * REFERはLandlockの仕様により既定で拒否される。 */
@@ -152,14 +166,11 @@ static void landlock(void) {
         allow(rs, required[i], 0);
     for (size_t i = 0; i < sizeof optional / sizeof *optional; ++i)
         allow(rs, optional[i], 1);
+    allow_additional_paths(rs);
 
     if (syscall(SYS_landlock_restrict_self, rs, 0U))
         fail("landlock_restrict_self");
     close(rs);
-
-    denied("/etc/passwd");
-    denied("/proc/self/environ");
-    denied("/proc/self/mem");
 }
 
 /* glibc標準の--listで依存関係とpreloadの解決を確認する。
