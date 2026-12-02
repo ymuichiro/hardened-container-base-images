@@ -132,7 +132,7 @@ List one path per line. Use absolute paths to make the intended locations clear.
 /etc/opt/myapp/runtime.toml
 ```
 
-A directory entry permits reads throughout that directory, subject to normal OS permissions. The derived-image developer is responsible for the paths they grant. Adding a path can expose files that the default policy protects. If the launcher cannot open or register a listed path, it reports the error to standard error and exits with code `78`. Images without entries use the default policy and its startup read-denial checks.
+A directory entry permits reads throughout that directory, subject to normal OS permissions. The derived-image developer is responsible for the paths they grant. Adding a path can expose files that the default policy protects. If the launcher cannot open or register a listed path, it reports the error to standard error and exits with code `78`. Images without entries use the default policy.
 
 ### 3. Configure Azure App Service
 

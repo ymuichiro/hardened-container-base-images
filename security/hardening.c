@@ -14,7 +14,6 @@
 #include <unistd.h>
 
 #define PRELOAD "/usr/local/lib/hardened/hardening.so"
-#define CUSTOM_READ_POLICY_ENV "HARDENED_CUSTOM_READ_POLICY"
 #define READ_FS (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR)
 
 /* Azureはamd64、Apple Siliconでのローカル検証はarm64。 */
@@ -81,16 +80,6 @@ static void protect_memory(void) {
         reject("Dumpable must be 0");
 }
 
-/* 実際にopenが拒否されることを確認する。不存在は成功とみなさない。 */
-static void denied(const char *path) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd >= 0) {
-        close(fd);
-        reject(path);
-    }
-    if (errno != EACCES && errno != EPERM) fail(path);
-}
-
 #ifdef BUILD_PRELOAD
 
 /* execでDumpableが戻るため、実アプリと同一プロセス内で再設定する。
@@ -98,10 +87,6 @@ static void denied(const char *path) {
 __attribute__((constructor)) static void harden(void) {
     identity();
     protect_memory();
-    if (!getenv(CUSTOM_READ_POLICY_ENV)) {
-        denied("/proc/self/environ");
-        denied("/proc/self/mem");
-    }
 }
 
 #else
@@ -139,17 +124,16 @@ static void allow(int rs, const char *path, int may_absent) {
     close(fd);
 }
 
-static int allow_additional_paths(int rs) {
+static void allow_additional_paths(int rs) {
     FILE *policy = fopen("/etc/hardened/allow-read.conf", "re");
     if (!policy) {
-        if (errno == ENOENT) return 0;
+        if (errno == ENOENT) return;
         fail("open additional read policy");
     }
 
     char *line = NULL;
     size_t capacity = 0;
     ssize_t count;
-    int custom_policy = 0;
 
     while ((count = getline(&line, &capacity, policy)) >= 0) {
         size_t length = (size_t)count;
@@ -159,21 +143,17 @@ static int allow_additional_paths(int rs) {
             if (length && line[length - 1] == '\r') --length;
         }
         line[length] = '\0';
-        if (length && line[0] != '#') {
-            allow(rs, line, 0);
-            custom_policy = 1;
-        }
+        if (length && line[0] != '#') allow(rs, line, 0);
     }
     if (!feof(policy)) fail("read additional read policy");
     free(line);
     fclose(policy);
-    return custom_policy;
 }
 
 /* Azure実測水準のABI 3以上を要求する。
  * 読み取りのみ制御し、書き込み・実行の独自制限は設けない。
  * REFERはLandlockの仕様により既定で拒否される。 */
-static int landlock(void) {
+static void landlock(void) {
     long abi = syscall(SYS_landlock_create_ruleset, NULL, 0U,
                        LANDLOCK_CREATE_RULESET_VERSION);
     if (abi < 0) fail("Landlock ABI detection");
@@ -188,18 +168,11 @@ static int landlock(void) {
         allow(rs, required[i], 0);
     for (size_t i = 0; i < sizeof optional / sizeof *optional; ++i)
         allow(rs, optional[i], 1);
-    const int custom_policy = allow_additional_paths(rs);
+    allow_additional_paths(rs);
 
     if (syscall(SYS_landlock_restrict_self, rs, 0U))
         fail("landlock_restrict_self");
     close(rs);
-
-    if (!custom_policy) {
-        denied("/etc/passwd");
-        denied("/proc/self/environ");
-        denied("/proc/self/mem");
-    }
-    return custom_policy;
 }
 
 /* glibc標準の--listで依存関係とpreloadの解決を確認する。
@@ -268,14 +241,8 @@ int main(int argc, char **argv) {
     if (close_range(3, ~0U, 0))
         fail("close_range");
 
-    const int custom_policy = landlock();
+    landlock();
     verify_preload(argv[1]);
-
-    /* The preload uses this state only to select the default-policy probes. */
-    const int policy_env_error = custom_policy
-        ? setenv(CUSTOM_READ_POLICY_ENV, "1", 1)
-        : unsetenv(CUSTOM_READ_POLICY_ENV);
-    if (policy_env_error) fail("set read policy state");
 
     /* Landlockを継承し、実アプリ内でDumpableを再設定する。 */
     if (setenv("LD_PRELOAD", PRELOAD, 1)) fail("setenv");

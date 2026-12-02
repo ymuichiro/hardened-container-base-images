@@ -28,7 +28,8 @@ assert os.listdir("/usr/share")
 assert mimetypes.guess_file_type("/app/example.txt")[0] == "text/plain"
 assert socket.getservbyname("https", "tcp") == 443
 assert socket.getprotobyname("tcp") == 6
-for path in ("/etc/passwd", "/etc/group"):
+for path in ("/etc/passwd", "/etc/group", "/proc/self/status",
+             "/proc/self/environ", "/proc/self/mem"):
     try:
         with open(path, "rb"):
             raise AssertionError(f"read access should be denied for {path}")
