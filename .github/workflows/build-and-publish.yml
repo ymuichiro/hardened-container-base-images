@@ -20,6 +20,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      # Keep published GHCR package names stable when the GitHub repository is renamed.
+      IMAGE_REPOSITORY: ${{ github.repository_owner }}/secure-runtime-base-images-for-azure-app-service
 
     steps:
       - name: Check out the source
@@ -36,7 +39,7 @@ jobs:
       - name: Build Linux amd64 runtime images
         shell: bash
         run: |
-          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/$(printf '%s' "$IMAGE_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
 
           docker buildx bake --no-cache --load \
@@ -48,7 +51,7 @@ jobs:
       - name: Check startup protection for both images
         shell: bash
         run: |
-          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/$(printf '%s' "$IMAGE_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           bash scripts/verify-runtime-images.sh \
             "${image}-python:sha-${GITHUB_SHA}" "${image}-node:sha-${GITHUB_SHA}"
 
@@ -58,7 +61,7 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/$(printf '%s' "$IMAGE_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
 
           for runtime in python node; do
             docker push "${image}-${runtime}:sha-${GITHUB_SHA}"
