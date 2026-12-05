@@ -5,6 +5,14 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
+    inputs:
+      runtime:
+        description: Runtime images to publish
+        type: choice
+        options:
+          - all
+          - python
+        default: all
 
 permissions: {}
 
@@ -59,15 +67,22 @@ jobs:
         shell: bash
         env:
           GHCR_TOKEN: ${{ github.token }}
+          PUBLISH_RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime || 'all' }}
         run: |
+          case "${PUBLISH_RUNTIME:-all}" in
+            all) runtimes=(python node) ;;
+            python) runtimes=(python) ;;
+            *) printf '%s\n' 'Invalid runtime selection' >&2; exit 2 ;;
+          esac
+
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           image="ghcr.io/$(printf '%s' "$IMAGE_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
 
-          for runtime in python node; do
+          for runtime in "${runtimes[@]}"; do
             docker push "${image}-${runtime}:sha-${GITHUB_SHA}"
           done
 
-          for runtime in python node; do
+          for runtime in "${runtimes[@]}"; do
             repository="${image}-${runtime}"
             docker tag "${repository}:sha-${GITHUB_SHA}" "${repository}:latest"
             docker push "${repository}:latest"
