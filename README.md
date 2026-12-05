@@ -44,12 +44,12 @@ If `close_range` is unavailable, the launcher closes inherited file descriptors 
 
 ## Included images
 
-The images include Debian 13 Slim (glibc), a minimal runtime, and a launcher and shared library that apply the protections. Add your application and its dependencies in the derived image.
+The images include a glibc-based runtime and a launcher and shared library that apply the protections. Add your application and its dependencies in the derived image.
 
 - **Shared base (`base`)**
   Debian 13 Slim, a non-root user, and the launcher and shared library that configure Landlock and Dumpable ([`security/hardening.c`](security/hardening.c))
 - **Python runtime (`python`)**
-  Shared base + Python runtime
+  Amazon Linux 2023 Minimal with Python 3.13 at `/usr/bin/python3`. Use `dnf` for system dependencies in derived images.
 - **Node.js runtime (`node`)**
   Shared base + Node.js runtime
 
@@ -64,8 +64,10 @@ With Landlock active, the paths below are readable by the application subject to
 | `/tmp` | Temporary files |
 | `/usr/bin`, `/usr/sbin`, `/usr/local/bin`, `/usr/local/sbin` | Runtimes and standard commands |
 | `/usr/lib`, `/usr/libexec`, `/usr/local/lib`, `/usr/local/libexec` | Shared libraries, standard libraries, and helper programs |
+| `/usr/lib64` | Shared libraries in the Python image |
 | `/usr/share`, `/usr/local/share` | Package data such as time zones, CA certificates, locales, and fonts |
 | `/etc/ssl/certs`, `/etc/ssl/openssl.cnf` | TLS certificates and configuration |
+| `/etc/pki/tls/cert.pem`, `/etc/pki/tls/certs`, `/etc/pki/tls/openssl.cnf`, `/etc/pki/tls/openssl.d` | Vendor CA store and TLS configuration in the Python image |
 | `/etc/ld.so.cache`, `/etc/nsswitch.conf`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/gai.conf`, `/etc/host.conf`, `/etc/localtime` | Dynamic linking, name resolution, and local time |
 | `/etc/mime.types`, `/etc/services`, `/etc/protocols` | MIME types, service names, and protocol numbers |
 | `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | Basic devices |
@@ -183,7 +185,7 @@ Successful protection checks are silent. When first deploying to an environment,
 4. After the first push, set both packages to Public in GitHub Packages. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 5. From a Docker environment without GHCR credentials, verify that both images can be fetched with `docker pull --platform linux/amd64`.
 
-[Dependabot](.github/dependabot.yaml) checks Dockerfile base images and GitHub Actions dependencies weekly. The publication build fetches fresh Debian packages. Review the Dockerfile frontend and BuildKit builder digests when updating the build tools. Node.js updates require a new upstream image digest.
+[Dependabot](.github/dependabot.yaml) checks Dockerfile base images and GitHub Actions dependencies weekly. The Node publication build fetches fresh Debian packages. Review and update the Amazon Linux release and image digest together for Python. The Python build installs a local Expat RPM from the pinned upstream release and the merged fixes listed in [the RPM spec](packaging/expat/expat.spec). Once AWS publishes a signed Expat RPM covering those fixes, update the pinned Amazon Linux release and image digest, remove the local RPM build, and rerun the image checks. The base images and build inputs are public. Review the Dockerfile frontend and BuildKit builder digests when updating the build tools. Node.js updates require a new upstream image digest.
 
 ## License
 

@@ -22,12 +22,16 @@ check_startup() {
 python_check='import mimetypes
 import os
 import socket
+import ssl
+import xml.etree.ElementTree as ET
 
 assert os.stat("/proc/self/environ").st_uid == 0
 assert os.listdir("/usr/share")
 assert mimetypes.guess_file_type("/app/example.txt")[0] == "text/plain"
 assert socket.getservbyname("https", "tcp") == 443
 assert socket.getprotobyname("tcp") == 6
+assert ssl.create_default_context().cert_store_stats()["x509_ca"] > 0
+assert ET.fromstring("<release>verified</release>").text == "verified"
 for path in ("/etc/passwd", "/etc/group", "/proc/self/status",
              "/proc/self/environ", "/proc/self/mem"):
     try:
@@ -86,9 +90,10 @@ cat > "$fixture_dir/Dockerfile" <<'DOCKERFILE'
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE} AS fixtures
 USER 0:0
-RUN mkdir -p /opt/policy-check/models /etc/opt/policy-check \
+RUN mkdir -p /opt/policy-check/models /etc/opt/policy-check /etc/pki/tls/private \
     && printf 'model\n' > /opt/policy-check/models/model.txt \
     && printf 'outside\n' > /opt/policy-check/outside.txt \
+    && printf 'private\n' > /etc/pki/tls/private/unreadable.txt \
     && printf 'setting = true\n' > /etc/opt/policy-check/config.toml \
     && printf 'outside\n' > /etc/opt/policy-check/outside.toml \
     && ln -s models /opt/policy-check/models-link
@@ -112,12 +117,16 @@ for target in "${fixture_targets[@]}"; do
     --tag "${fixture_image}-$target" "$fixture_dir" >/dev/null
 done
 
-policy_check='from pathlib import Path
+policy_check='import ssl
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 assert Path("/opt/policy-check/models/model.txt").read_text() == "model\n"
 assert Path("/etc/opt/policy-check/config.toml").read_text() == "setting = true\n"
+assert ssl.create_default_context().cert_store_stats()["x509_ca"] > 0
+assert ET.fromstring("<release>verified</release>").text == "verified"
 for path in ("/opt/policy-check/outside.txt", "/etc/opt/policy-check/outside.toml",
-             "/etc/passwd", "/etc/group"):
+             "/etc/passwd", "/etc/group", "/etc/pki/tls/private/unreadable.txt"):
     try:
         Path(path).read_bytes()
     except PermissionError:

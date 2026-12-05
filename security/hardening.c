@@ -97,6 +97,10 @@ static const char *const required[] = {
     "/app", "/tmp", "/usr/bin", "/usr/local/bin", "/usr/lib", "/usr/local/lib"
 };
 static const char *const optional[] = {
+#ifdef BUILD_AMAZON_LINUX
+    "/usr/lib64", "/etc/pki/tls/cert.pem", "/etc/pki/tls/certs",
+    "/etc/pki/tls/openssl.cnf", "/etc/pki/tls/openssl.d",
+#endif
     "/opt/venv", "/usr/sbin", "/usr/libexec", "/usr/share",
     "/usr/local/sbin", "/usr/local/libexec", "/usr/local/share",
     "/etc/ssl/certs", "/etc/ssl/openssl.cnf",

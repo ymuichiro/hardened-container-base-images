@@ -1,19 +1,57 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=error=true
 
-# Bakeから共通ベースを継承。依存・uv・venv・業務コードは派生イメージの責務。
-FROM hardened.invalid/base AS python
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:a94c1bf58d6b2bfea28d95c1e472431fb492ab3267d91ff0a79100c68f888fbc AS amazon
+ARG AL2023_RELEASE=2023.12.20261204
+RUN dnf --releasever="$AL2023_RELEASE" upgrade -y && dnf clean all
 
-USER 0:0
+FROM amazon AS launcher
+RUN dnf --releasever="$AL2023_RELEASE" install -y --setopt=install_weak_deps=0 \
+        clang gcc glibc-devel glibc-static kernel-headers \
+    && dnf clean all
+WORKDIR /src
+COPY security/hardening.c ./
+RUN mkdir /out \
+    && clang -O2 -Wall -Wextra -Werror \
+        -D_FORTIFY_SOURCE=3 -fstack-protector-strong \
+        -DBUILD_AMAZON_LINUX -fPIE -static-pie -Wl,-z,relro,-z,now,-z,noexecstack \
+        -o /out/launcher hardening.c \
+    && clang -O2 -Wall -Wextra -Werror \
+        -D_FORTIFY_SOURCE=3 -fstack-protector-strong \
+        -fPIC -shared -Wl,-z,relro,-z,now,-z,noexecstack \
+        -DBUILD_PRELOAD -o /out/hardening.so hardening.c
 
-RUN apt-get update --error-on=any \
-    && apt-get install -y --no-install-recommends python3 \
-    && rm -rf /var/lib/apt/lists/*
+FROM amazon AS expat
+RUN dnf --releasever="$AL2023_RELEASE" install -y --setopt=install_weak_deps=0 \
+        rpm-build gcc-c++ autoconf automake libtool make tar xz xmlto docbook2X \
+    && dnf clean all
+WORKDIR /rpmbuild
+COPY packaging/expat/expat.spec SPECS/expat.spec
+COPY packaging/expat/CVE-*.patch SOURCES/
+ADD --checksum=sha256:61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa \
+    https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz \
+    SOURCES/expat-2.11.0.tar.xz
+RUN --network=none rpmbuild --define "_topdir /rpmbuild" --define "dist .amzn2023" \
+        --define "_smp_mflags -j1" -ba SPECS/expat.spec
 
-ENV PYTHONSAFEPATH=1 \
-    PYTHONNOUSERSITE=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
-# 共通 ENTRYPOINT を継承する。CMD の実行ファイルは絶対パスで指定する。
+FROM amazon AS python
+RUN dnf --releasever="$AL2023_RELEASE" install -y --setopt=install_weak_deps=0 \
+        python3.13 ca-certificates shadow-utils mailcap util-linux \
+    && dnf clean all \
+    && test ! -e /usr/bin/python3 \
+    && ln -s python3.13 /usr/bin/python3 \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin app \
+    && install -d -o 0 -g 10001 -m 0550 /app \
+    && install -d -o 0 -g 0 -m 0755 /etc/hardened /usr/share/doc/secure-runtime-base-images \
+    && install -d -o 0 -g 0 -m 0555 /usr/local/lib/hardened
+RUN --mount=type=bind,from=expat,source=/rpmbuild/RPMS/x86_64,target=/rpms \
+    rpm -Uvh /rpms/expat-2.11.0-1.amzn2023.local.1.x86_64.rpm
+COPY --from=launcher --chown=0:0 --chmod=0555 /out/launcher /usr/local/bin/hardened-launch
+COPY --from=launcher --chown=0:0 --chmod=0555 /out/hardening.so /usr/local/lib/hardened/hardening.so
+COPY --chown=0:0 --chmod=0444 LICENSE /usr/share/doc/secure-runtime-base-images/LICENSE
+WORKDIR /app
+ENV HOME=/nonexistent TMPDIR=/tmp LANG=C.UTF-8 \
+    PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/hardened-launch"]

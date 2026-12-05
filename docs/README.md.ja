@@ -33,12 +33,12 @@ Python および Node.js のアプリケーションイメージで `FROM` し�
 
 ## 含まれるもの
 
-Debian 13 Slim（glibc）をベースに、最小限のランタイムと保護用のランチャー・共有ライブラリを含みます。アプリケーション本体とその依存パッケージは、派生イメージで追加してください。
+glibc を使う最小限のランタイムと保護用のランチャー・共有ライブラリを含みます。アプリケーション本体とその依存パッケージは、派生イメージで追加してください。
 
 - **共通ベース（`base`）**
   Debian 13 Slim、非 root ユーザー設定、Landlock と Dumpable を適用するランチャーおよび共有ライブラリ（[`security/hardening.c`](../security/hardening.c)）
 - **Python ランタイム（`python`）**
-  共通ベース + Python ランタイム
+  Amazon Linux 2023 Minimal。Python 3.13 は `/usr/bin/python3` で起動します。派生イメージで OS パッケージを追加する場合は `dnf` を使用してください。
 - **Node.js ランタイム（`node`）**
   共通ベース + Node.js ランタイム
 
@@ -53,8 +53,10 @@ Landlock が有効なとき、アプリケーションは通常のファイル�
 | `/tmp` | 一時ファイル |
 | `/usr/bin`、`/usr/sbin`、`/usr/local/bin`、`/usr/local/sbin` | 言語ランタイム、標準コマンド |
 | `/usr/lib`、`/usr/libexec`、`/usr/local/lib`、`/usr/local/libexec` | 共有ライブラリ、標準ライブラリ、補助プログラム |
+| `/usr/lib64` | Python イメージの共有ライブラリ |
 | `/usr/share`、`/usr/local/share` | タイムゾーン、CA 証明書、ロケール、フォントなどの配布データ |
 | `/etc/ssl/certs`、`/etc/ssl/openssl.cnf` | TLS 証明書および設定 |
+| `/etc/pki/tls/cert.pem`、`/etc/pki/tls/certs`、`/etc/pki/tls/openssl.cnf`、`/etc/pki/tls/openssl.d` | Python イメージの CA 証明書と TLS 設定 |
 | `/etc/ld.so.cache`、`/etc/nsswitch.conf`、`/etc/resolv.conf`、`/etc/hosts`、`/etc/gai.conf`、`/etc/host.conf`、`/etc/localtime` | 動的リンク、名前解決、時刻設定 |
 | `/etc/mime.types`、`/etc/services`、`/etc/protocols` | MIME タイプ、サービス名、プロトコル番号の対応表 |
 | `/dev/null`、`/dev/zero`、`/dev/urandom`、`/dev/random` | 基本デバイス |
@@ -172,7 +174,7 @@ COPY --chown=0:0 --chmod=0444 allow-read.conf /etc/hardened/allow-read.conf
 4. 初回登録後、GitHub Packages で両パッケージを Public に設定します。 [GitHub パッケージの可視性](https://docs.github.com/ja/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 5. GHCR の認証情報がない Docker 環境から、両イメージを `docker pull --platform linux/amd64` で取得できることを確認します。
 
-[Dependabot](../.github/dependabot.yaml) が Dockerfile のベースイメージと GitHub Actions の依存関係を毎週確認します。公開用ビルドでは Debian パッケージを取り直します。Dockerfile フロントエンドと BuildKit ビルダーのダイジェストは、ビルドツールを更新するときに個別に確認してください。Node.js の更新には上流イメージの新しいダイジェストが必要です。
+[Dependabot](../.github/dependabot.yaml) が Dockerfile のベースイメージと GitHub Actions の依存関係を毎週確認します。Node.js の公開用ビルドでは Debian パッケージを取り直します。Python 側の Amazon Linux はリリースとイメージの digest を合わせて更新してください。Expat は固定した上流リリースに [RPM spec](../packaging/expat/expat.spec) に記載した上流の修正を適用し、RPM として同梱します。これらの修正を含む署名済み RPM が AWS から配布されたら、Amazon Linux のリリースと digest を更新し、ローカル RPM ビルドを外してイメージを再検証してください。ベースイメージとビルド入力は公開されています。Dockerfile フロントエンドと BuildKit ビルダーのダイジェストは、ビルドツールを更新するときに個別に確認してください。Node.js の更新には上流イメージの新しいダイジェストが必要です。
 
 ## License
 

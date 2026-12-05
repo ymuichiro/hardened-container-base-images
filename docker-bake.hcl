@@ -18,7 +18,6 @@ target "python" {
   dockerfile = "Dockerfile.python"
   target     = "python"
   tags       = ["hardening:python"]
-  contexts = { "hardened.invalid/base" = "target:base" }
 }
 target "node" {
   inherits   = ["_common"]

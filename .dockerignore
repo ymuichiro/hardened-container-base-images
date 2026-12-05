@@ -7,3 +7,7 @@
 !LICENSE
 !security/
 !security/hardening.c
+!packaging/
+!packaging/expat/
+!packaging/expat/expat.spec
+!packaging/expat/CVE-*.patch
