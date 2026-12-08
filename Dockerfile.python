@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=error=true
 
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:a94c1bf58d6b2bfea28d95c1e472431fb492ab3267d91ff0a79100c68f888fbc AS amazon
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:2e4204014461fc46abcd28b6d2bf6e90ede7b4bd43b83d4a43b5bf8a55abc2b2 AS amazon
 ARG AL2023_RELEASE=2023.12.20261204
 RUN dnf --releasever="$AL2023_RELEASE" upgrade -y && dnf clean all
 
