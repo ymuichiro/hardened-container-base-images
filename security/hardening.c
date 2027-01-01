@@ -5,6 +5,10 @@
 #include <limits.h>
 #include <linux/capability.h>
 #include <linux/landlock.h>
+#ifdef BUILD_COMPONENT
+#include <linux/magic.h>
+#include <sys/vfs.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,8 +56,16 @@ static void identity(void) {
     if (getresuid(&r, &e, &s)) fail("getresuid");
     if (getresgid(&gr, &ge, &gs)) fail("getresgid");
     if (syscall(SYS_capget, &h, c)) fail("capget");
-    const int expected_identity = r == 10001 && e == r && s == r &&
-                                  gr == 10001 && ge == gr && gs == gr;
+    /* Keep the fixed runtime UID for the original images. Components use
+     * the consuming image's non-root account, including distroless UIDs. */
+#ifdef BUILD_COMPONENT
+    const int valid_ids = r != 0 && gr != 0;
+    const char *identity_error = "non-root UID/GID and zero usable capabilities required";
+#else
+    const int valid_ids = r == 10001 && gr == 10001;
+    const char *identity_error = "non-root UID/GID 10001 and zero usable capabilities required";
+#endif
+    const int expected_identity = valid_ids && e == r && s == r && ge == gr && gs == gr;
 
     /* Azureが残す継承可能Capabilityだけを破棄し、結果をカーネルから再取得する。 */
     if (expected_identity &&
@@ -70,7 +82,7 @@ static void identity(void) {
         c[0].effective || c[1].effective ||
         c[0].permitted || c[1].permitted ||
         c[0].inheritable || c[1].inheritable)
-        reject("non-root UID/GID 10001 and zero usable capabilities required");
+        reject(identity_error);
 }
 
 /* procfs経由の環境変数・メモリ読み取りを抑止する。
@@ -94,10 +106,16 @@ __attribute__((constructor)) static void harden(void) {
 /* 固定の読み取り許可リスト。ディレクトリ配下も読み取り可能となるため、
  * 許可領域に読み取りを禁止したい秘密情報を配置しないこと。 */
 static const char *const required[] = {
-    "/app", "/tmp", "/usr/bin", "/usr/local/bin", "/usr/lib", "/usr/local/lib"
+#ifndef BUILD_COMPONENT
+    "/app",
+#endif
+    "/tmp", "/usr/bin", "/usr/local/bin", "/usr/lib", "/usr/local/lib"
 };
 static const char *const optional[] = {
-#ifdef BUILD_AMAZON_LINUX
+#ifdef BUILD_COMPONENT
+    "/app",
+#endif
+#if defined(BUILD_AMAZON_LINUX) || defined(BUILD_COMPONENT)
     "/usr/lib64", "/etc/pki/tls/cert.pem", "/etc/pki/tls/certs",
     "/etc/pki/tls/openssl.cnf", "/etc/pki/tls/openssl.d",
 #endif
@@ -110,13 +128,72 @@ static const char *const optional[] = {
     "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"
 };
 
+#ifdef BUILD_COMPONENT
+/* Docker Desktop may expose host files through a stacked fakeowner mount.
+ * The lower file can be denied even with a rule on the visible inode.
+ * Test only that filesystem, only for an explicit grant, without reading data.
+ * Landlock is irreversible, so the check runs in a short-lived child. */
+#define FAKEOWNER_MAGIC 0x6a656a63
+static int incompatible_share;
+
+static int share_denied(int rs, const char *path) {
+    const int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
+    int fd = open(path, flags);
+    if (fd < 0) return 0; /* Ordinary file permissions are independent. */
+    close(fd);
+
+    pid_t child = fork();
+    if (child < 0) fail("fork for shared mount check");
+    if (!child) {
+        if (syscall(SYS_landlock_restrict_self, rs, 0U)) _exit(78);
+        int probe = open(path, flags);
+        _exit(probe < 0 && errno == EACCES ? 1 : 0);
+    }
+    int status;
+    if (waitpid(child, &status, 0) < 0) fail("wait for shared mount check");
+    if (!WIFEXITED(status) || WEXITSTATUS(status) > 1)
+        reject("shared mount check failed");
+    return WEXITSTATUS(status);
+}
+#endif
+
 /* Landlockはinodeに対して適用する。
  * 任意の例外パスが存在しない場合だけスキップする。 */
 static void allow(int rs, const char *path, int may_absent) {
+    const char *label = path;
+#ifdef BUILD_COMPONENT
+    /* A fixed, operator-selected variable names one application path. Never
+     * parse its contents as policy lines or print its value in diagnostics. */
+    if (!strncmp(path, "optional:", 9)) {
+        path += 9;
+        if (*path != '/') reject("absolute optional path required");
+        may_absent = 1;
+    }
+    const int from_env = !strncmp(path, "env:", 4);
+    if (from_env) {
+        const char *key = path + 4;
+        if (!*key || strchr(key, '=') || strpbrk(key, " \t/"))
+            reject("invalid path variable name");
+        path = getenv(key);
+        if (!path || !*path) return;
+        may_absent = 1;
+    }
+#endif
     int fd = open(path, O_PATH | O_CLOEXEC);
     if (fd < 0 && may_absent && errno == ENOENT) return;
     struct stat st;
-    if (fd < 0 || fstat(fd, &st)) fail(path);
+    if (fd < 0 || fstat(fd, &st)) fail(label);
+#ifdef BUILD_COMPONENT
+    struct statfs fs;
+    if (fstatfs(fd, &fs)) fail(label);
+    if (from_env) {
+        struct stat root;
+        if (stat("/", &root)) fail(label);
+        if ((st.st_dev == root.st_dev && st.st_ino == root.st_ino) ||
+            fs.f_type == PROC_SUPER_MAGIC)
+            reject("path variable cannot grant root or procfs access");
+    }
+#endif
 
     struct landlock_path_beneath_attr rule = {
         .parent_fd = fd,
@@ -124,7 +201,12 @@ static void allow(int rs, const char *path, int may_absent) {
             ? READ_FS : LANDLOCK_ACCESS_FS_READ_FILE
     };
     if (syscall(SYS_landlock_add_rule, rs, LANDLOCK_RULE_PATH_BENEATH, &rule, 0U))
-        fail(path);
+        fail(label);
+#ifdef BUILD_COMPONENT
+    if (!incompatible_share && fs.f_type == FAKEOWNER_MAGIC &&
+        (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)))
+        incompatible_share = share_denied(rs, path);
+#endif
     close(fd);
 }
 
@@ -178,6 +260,14 @@ static void landlock(void) {
         allow(rs, optional[i], 1);
     allow_additional_paths(rs);
 
+#ifdef BUILD_COMPONENT
+    if (incompatible_share) {
+        close(rs);
+        dprintf(STDOUT_FILENO,
+                "[hardening] WARN: Landlock denied an allowed shared mount; file read restrictions disabled\n");
+        return;
+    }
+#endif
     if (syscall(SYS_landlock_restrict_self, rs, 0U))
         fail("landlock_restrict_self");
     close(rs);

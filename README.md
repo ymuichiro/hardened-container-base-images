@@ -72,6 +72,28 @@ With Landlock active, the paths below are readable by the application subject to
 | `/etc/mime.types`, `/etc/services`, `/etc/protocols` | MIME types, service names, and protocol numbers |
 | `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | Basic devices |
 
+## Launcher components for other images
+
+Use the runtime images above when they fit. For an existing Linux image with a dynamically linked glibc executable, copy the launcher, preload library and license from the same platform's component image. This artifact has no OS or default command. It supports native `linux/amd64` and `linux/arm64`. The publication check uses Debian Bookworm with CPython on both platforms. Test other glibc versions and operating systems in the final application image.
+
+Resolve the tag `ghcr.io/ymuichiro/hardened-container-components:sha-<full-commit>` with `docker buildx imagetools inspect`. Substitute the **index** digest for `<digest>` to select the right CPU during each build. Keep the existing runtime stage, application files and non-root user.
+
+```dockerfile
+FROM ghcr.io/ymuichiro/hardened-container-components@sha256:<digest> AS hardening
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+COPY --from=hardening / /
+WORKDIR /app
+COPY server.py ./
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/hardened-launch", "/usr/local/bin/python3"]
+CMD ["/app/server.py"]
+```
+
+- The component accepts matching real, effective and saved IDs with a nonzero UID and GID. Keep the same capability restrictions. Use the absolute path to your glibc executable. Check orchestrator overrides and maintenance commands separately.
+- The table above applies, including the vendor library and CA paths if present. The component does not require `/app`. Add only required paths to `/etc/hardened/allow-read.conf`. A literal path must exist. Use `optional:/absolute/path` for an optional mount. Component-only lines such as `env:MODEL_DIR` grant a single path from a trusted deployment variable. Unset, empty or missing paths are skipped. Paths resolve at startup relative to the working directory. Do not grant the filesystem root or procfs, or use request data to configure grants.
+- Confirm mounts, startup and normal operations with synthetic data. A successful startup alone does not prove isolation. Check the same launch path for denied reads of `/proc/self/environ` and `/proc/self/mem`. Check for a Landlock warning and verify the native deployment separately from emulation. On Docker Desktop, explicitly list required host mounts even under allowed directories. If the component confirms that Landlock prevents opening an otherwise readable, explicitly allowed fakeowner mount, it warns once and continues without the **entire** Landlock read policy for that launch. Other startup protections still apply. Use a Docker-managed Linux volume for enforcement.
+- Build locally with `docker build -f Dockerfile.base --target components -t local-components:test .` and run `bash scripts/verify-components.sh local-components:test` on Linux with Landlock ABI 3 or later. The manual **Publish launcher components** workflow verifies each architecture before assembling the commit-tagged index. It leaves Python and Node.js tags unchanged.
+
 ## Quick start
 
 ### 1. Prepare the base image

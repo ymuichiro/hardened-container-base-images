@@ -1,0 +1,72 @@
+name: Publish launcher components
+
+on: workflow_dispatch
+
+permissions: {}
+concurrency: ghcr-components
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      amd64: ${{ steps.publish.outputs.amd64 }}
+      arm64: ${{ steps.publish.outputs.arm64 }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and test on native Linux
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hardened-container-components:sha-${GITHUB_SHA}-${ARCH}"
+          docker buildx build --load --provenance=false --platform "linux/$ARCH" \
+            --target components -f Dockerfile.base -t "$image" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label org.opencontainers.image.licenses=MIT .
+          bash scripts/verify-components.sh "$image"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Publish verified platform image
+        id: publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          digest="$(docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}')"
+          echo "${ARCH}=${digest##*@}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - name: Assemble the two verified digests
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
+        run: |
+          [[ "$AMD64" =~ ^sha256:[a-f0-9]{64}$ && "$ARM64" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hardened-container-components"
+          image="${repo}:sha-${GITHUB_SHA}"
+          docker buildx imagetools create --tag "$image" "$repo@$AMD64" "$repo@$ARM64"
+          docker buildx imagetools inspect "$image" | tee -a "$GITHUB_STEP_SUMMARY"

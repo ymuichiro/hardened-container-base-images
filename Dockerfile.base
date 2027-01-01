@@ -2,7 +2,7 @@
 # check=error=true
 
 # 両ステージで同じ Debian を使い、コンパイラはビルド時だけ使う。
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS builder
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS compiler
 
 RUN apt-get update --error-on=any \
     && apt-get install -y --no-install-recommends \
@@ -12,20 +12,21 @@ RUN apt-get update --error-on=any \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-COPY security/hardening.c ./
+COPY security/hardening.c security/build.sh ./
 
-# ランチャーは Landlock を設定し、共有ライブラリは exec 後に Dumpable を設定する。
-RUN mkdir /out \
-    && gcc \
-        -O2 -Wall -Wextra -Werror \
-        -D_FORTIFY_SOURCE=3 -fstack-protector-strong \
-        -static-pie -Wl,-z,relro,-z,now,-z,noexecstack \
-        -o /out/launcher hardening.c \
-    && gcc \
-        -O2 -Wall -Wextra -Werror \
-        -D_FORTIFY_SOURCE=3 -fstack-protector-strong \
-        -fPIC -shared -Wl,-z,relro,-z,now,-z,noexecstack \
-        -DBUILD_PRELOAD -o /out/hardening.so hardening.c
+FROM compiler AS builder
+RUN --network=none sh build.sh
+
+FROM compiler AS component-builder
+COPY LICENSE ./
+RUN --network=none sh build.sh -DBUILD_COMPONENT \
+    && install -D -m 0555 /out/launcher /component/usr/local/bin/hardened-launch \
+    && install -D -m 0555 /out/hardening.so /component/usr/local/lib/hardened/hardening.so \
+    && install -D -m 0444 LICENSE /component/usr/share/doc/secure-runtime-base-images/LICENSE
+
+# Copy-only artifact. The consuming image supplies its OS, user and command.
+FROM scratch AS components
+COPY --from=component-builder /component/ /
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 
