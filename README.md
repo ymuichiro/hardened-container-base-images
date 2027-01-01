@@ -76,10 +76,10 @@ With Landlock active, the paths below are readable by the application subject to
 
 Use the runtime images above when they fit. For an existing Linux image with a dynamically linked glibc executable, copy the launcher, preload library and license from the same platform's component image. This artifact has no OS or default command. It supports native `linux/amd64` and `linux/arm64`. The publication check uses Debian Bookworm with CPython on both platforms. Test other glibc versions and operating systems in the final application image.
 
-Resolve the tag `ghcr.io/ymuichiro/hardened-container-components:sha-<full-commit>` with `docker buildx imagetools inspect`. Substitute the **index** digest for `<digest>` to select the right CPU during each build. Keep the existing runtime stage, application files and non-root user.
+Resolve the tag `ghcr.io/ymuichiro/hardened-container-components:sha-<full-commit>` with `docker buildx imagetools inspect`. Pin the **index** digest to select the right CPU during each build. This example uses the [verified build from 7e924fc](https://github.com/ymuichiro/hardened-container-base-images/actions/runs/53168286663). Keep the existing runtime stage, application files and non-root user.
 
 ```dockerfile
-FROM ghcr.io/ymuichiro/hardened-container-components@sha256:<digest> AS hardening
+FROM ghcr.io/ymuichiro/hardened-container-components@sha256:73155e4d621140492264da8baadb1ca9a99d78801eb829b56bb409df82f6527e AS hardening
 FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 COPY --from=hardening / /
 WORKDIR /app

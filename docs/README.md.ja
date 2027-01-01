@@ -67,10 +67,10 @@ Landlock が有効なとき、アプリケーションは通常のファイル�
 対象は glibc で動的リンクした実行ファイルと Linux の amd64 及び arm64 です
 配布時は Debian Bookworm の CPython で両方の CPU を確認します　ほかの OS や glibc は製品の最終イメージで互換性を確認してください
 
-`docker buildx imagetools inspect` で `ghcr.io/ymuichiro/hardened-container-components:sha-<コミット全文>` を確認し 次の `<digest>` に両方の CPU を含むインデックスのダイジェストを指定します
+`docker buildx imagetools inspect` で `ghcr.io/ymuichiro/hardened-container-components:sha-<コミット全文>` を確認し 両方の CPU を含むインデックスのダイジェストを指定します　以下は [7e924fc の検証済み配布版](https://github.com/ymuichiro/hardened-container-base-images/actions/runs/53168286663) です
 
 ```dockerfile
-FROM ghcr.io/ymuichiro/hardened-container-components@sha256:<digest> AS hardening
+FROM ghcr.io/ymuichiro/hardened-container-components@sha256:73155e4d621140492264da8baadb1ca9a99d78801eb829b56bb409df82f6527e AS hardening
 FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 COPY --from=hardening / /
 WORKDIR /app
