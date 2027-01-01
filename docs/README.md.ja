@@ -84,8 +84,8 @@ CMD ["/app/server.py"]
 - 実行ファイルの絶対パスを指定します　配備設定や保守コマンドで起動経路が変わる場合も個別に確認します
 - 上表のうちベンダー固有のライブラリと証明書も存在すれば許可します　部品版では `/app` は任意です　追加で必要な場所だけを `/etc/hardened/allow-read.conf` に記載します
 - 通常の行には存在するパスを指定します　任意のマウントには部品版の `optional:/absolute/path` を使います　部品版の `env:MODEL_DIR` は信頼できる配備設定の値を起動時の作業ディレクトリから解決し 単一のパスとして許可します　未設定・空・パスが存在しない場合は省略します　ルートや procfs を許可したりリクエストの値を渡したりしないでください
-- 合成データでマウントと主操作を確認し 同じ起動経路で `/proc/self/environ` と `/proc/self/mem` の読み取り拒否を確認します　Landlock の警告の有無を確認し エミュレーションと実配備は区別してください　Docker Desktop のホスト共有は許可済みの領域内でもマウント先を明示します
-- 部品版で fakeowner の許可済みパスが Landlock 適用時だけ開けないことを確認した場合は 1 回警告してその起動の **Landlock 読み取り制限全体** を外します　ほかの保護は維持します　読み取り制限が必要な場合は Docker 管理の Linux ボリュームを使います
+- 合成データでマウントと主操作を確認し 同じ起動経路で `/proc/self/environ` と `/proc/self/mem` の読み取り拒否を確認します　Landlock の警告の有無を確認し エミュレーションと実配備は区別してください
+- Docker Desktop for Mac では Bind mount したファイルを明示的に許可しても Landlock が読み取りを拒否することがあるため デモには Docker 管理のボリュームを推奨します
 - 手元でのビルドは `docker build -f Dockerfile.base --target components -t local-components:test .`　検証は Landlock ABI 3 以上の Linux で `bash scripts/verify-components.sh local-components:test` を使います
 - 手動の **Publish launcher components** で各 CPU の動作を確認後にコミット単位で配布します　Python と Node.js のタグには影響しません
 

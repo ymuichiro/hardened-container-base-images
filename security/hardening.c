@@ -128,35 +128,6 @@ static const char *const optional[] = {
     "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"
 };
 
-#ifdef BUILD_COMPONENT
-/* Docker Desktop may expose host files through a stacked fakeowner mount.
- * The lower file can be denied even with a rule on the visible inode.
- * Test only that filesystem, only for an explicit grant, without reading data.
- * Landlock is irreversible, so the check runs in a short-lived child. */
-#define FAKEOWNER_MAGIC 0x6a656a63
-static int incompatible_share;
-
-static int share_denied(int rs, const char *path) {
-    const int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
-    int fd = open(path, flags);
-    if (fd < 0) return 0; /* Ordinary file permissions are independent. */
-    close(fd);
-
-    pid_t child = fork();
-    if (child < 0) fail("fork for shared mount check");
-    if (!child) {
-        if (syscall(SYS_landlock_restrict_self, rs, 0U)) _exit(78);
-        int probe = open(path, flags);
-        _exit(probe < 0 && errno == EACCES ? 1 : 0);
-    }
-    int status;
-    if (waitpid(child, &status, 0) < 0) fail("wait for shared mount check");
-    if (!WIFEXITED(status) || WEXITSTATUS(status) > 1)
-        reject("shared mount check failed");
-    return WEXITSTATUS(status);
-}
-#endif
-
 /* Landlockはinodeに対して適用する。
  * 任意の例外パスが存在しない場合だけスキップする。 */
 static void allow(int rs, const char *path, int may_absent) {
@@ -184,11 +155,10 @@ static void allow(int rs, const char *path, int may_absent) {
     struct stat st;
     if (fd < 0 || fstat(fd, &st)) fail(label);
 #ifdef BUILD_COMPONENT
-    struct statfs fs;
-    if (fstatfs(fd, &fs)) fail(label);
     if (from_env) {
         struct stat root;
-        if (stat("/", &root)) fail(label);
+        struct statfs fs;
+        if (stat("/", &root) || fstatfs(fd, &fs)) fail(label);
         if ((st.st_dev == root.st_dev && st.st_ino == root.st_ino) ||
             fs.f_type == PROC_SUPER_MAGIC)
             reject("path variable cannot grant root or procfs access");
@@ -202,11 +172,6 @@ static void allow(int rs, const char *path, int may_absent) {
     };
     if (syscall(SYS_landlock_add_rule, rs, LANDLOCK_RULE_PATH_BENEATH, &rule, 0U))
         fail(label);
-#ifdef BUILD_COMPONENT
-    if (!incompatible_share && fs.f_type == FAKEOWNER_MAGIC &&
-        (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)))
-        incompatible_share = share_denied(rs, path);
-#endif
     close(fd);
 }
 
@@ -260,14 +225,6 @@ static void landlock(void) {
         allow(rs, optional[i], 1);
     allow_additional_paths(rs);
 
-#ifdef BUILD_COMPONENT
-    if (incompatible_share) {
-        close(rs);
-        dprintf(STDOUT_FILENO,
-                "[hardening] WARN: Landlock denied an allowed shared mount; file read restrictions disabled\n");
-        return;
-    }
-#endif
     if (syscall(SYS_landlock_restrict_self, rs, 0U))
         fail("landlock_restrict_self");
     close(rs);
